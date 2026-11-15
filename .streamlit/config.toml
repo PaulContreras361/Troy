@@ -1,6 +1,6 @@
 [server]
 headless = true
-maxUploadSize = 10
+maxUploadSize = 200
 
 [client]
 showErrorDetails = "none"

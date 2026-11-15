@@ -26,7 +26,8 @@ import troy_drive    # Paul's external drive (D:) on the laptop
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
-MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_FILE_BYTES = 10 * 1024 * 1024   # one file sent to the brain
+MAX_UPLOAD_MB = 200                  # what the + and Upload take (big zips unpack here)
 MAX_FILES = 5
 
 # Claude models Troy can use (paid from Paul's Claude Console credits).
@@ -952,6 +953,8 @@ st.markdown(
        where Troy can't hide them. Lift the message box above them. */
     /* Lift the box itself (the outer frame didn't move on Streamlit Cloud).
        1.5rem keeps it just above the two badges. */
+    /* the "0/8000" letter counter sat on top of the Talk button */
+    [data-testid="InputInstructions"] { display: none !important; }
     [data-testid="stChatInput"] {
         margin-bottom: calc(0.5rem + var(--troy-lift, 0px) + env(safe-area-inset-bottom)) !important;
         transition: margin-bottom 0.2s ease;
@@ -2094,7 +2097,7 @@ submission = st.chat_input(
     # No file-type list: the ＋ takes any file and Troy sorts out what's inside
     # (and the ＋ tip no longer lists file types).
     accept_audio=True,
-    max_upload_size=10,
+    max_upload_size=MAX_UPLOAD_MB,
 )
 prompt = (submission.text or "").strip() if submission else ""
 attached = list(submission.files or []) if submission else []
@@ -2144,18 +2147,35 @@ def shrink_photo(data, mime):
     return out.getvalue(), "image/jpeg"
 
 
-MAX_ZIP_FILES = 10                 # readable files used from one zip
-MAX_ZIP_TOTAL = 30 * 1024 * 1024   # unpacked size limit (guards against zip bombs)
+MAX_ZIP_FILES = 12                    # files from one zip sent to the brain at once
+MAX_ZIP_SEND = 24 * 1024 * 1024       # ...and their total size (the brain's limit is ~32 MB)
+MAX_ZIP_PDF_PAGES = 120               # ...and PDF pages, so it all fits in one read
+MAX_ZIP_TOTAL = 600 * 1024 * 1024     # unpacked size limit (guards against zip bombs)
+MAX_STUDY_PDF = 150 * 1024 * 1024     # one PDF opened in Study a PDF
 
 
-def unzip(name, data):
-    """Unpack a zip in memory. Returns (readable files, skipped names, problem)."""
+def _pdf_pages(blob):
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(io.BytesIO(blob)).pages)
+    except Exception:
+        return 1
+
+
+def unzip(name, data, for_study=False):
+    """Unpack a zip in memory. Returns (readable files, skipped names, problem).
+
+    A big zip is fine: Troy reads what fits in one go (12 files, 24 MB, 120 PDF
+    pages) and lists the rest by name, so Paul can send those next. For Study a
+    PDF every PDF inside comes back so Paul can pick one."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
         return [], [], f"{name} isn't a working zip file."
-    found, skipped, total = [], [], 0
-    for info in zf.infolist():
+    if sum(i.file_size for i in zf.infolist()) > MAX_ZIP_TOTAL:
+        return [], [], f"{name} unpacks to more than 600 MB. Split it into smaller zips."
+    found, skipped, sent, pages = [], [], 0, 0
+    for info in sorted(zf.infolist(), key=lambda i: i.filename.lower()):
         inner = info.filename.rsplit("/", 1)[-1]
         if info.is_dir() or not inner or inner.startswith(".") or "__MACOSX/" in info.filename:
             continue  # folders and Mac/hidden extras
@@ -2166,17 +2186,30 @@ def unzip(name, data):
         if mime is None or ext == "zip":
             skipped.append(inner)
             continue
-        if len(found) >= MAX_ZIP_FILES:
+        if for_study:
+            if ext != "pdf":
+                continue
+            if info.file_size > MAX_STUDY_PDF:
+                skipped.append(f"{inner} (over 150 MB)")
+                continue
+            with zf.open(info) as fh:
+                found.append({"name": inner, "mime": mime, "data": fh.read()})
+            continue
+        if info.file_size > MAX_FILE_BYTES:
+            skipped.append(f"{inner} (over 10 MB — send it by itself)")
+            continue
+        if len(found) >= MAX_ZIP_FILES or sent + info.file_size > MAX_ZIP_SEND:
             skipped.append(inner)
             continue
         with zf.open(info) as fh:
-            blob = fh.read(MAX_FILE_BYTES + 1)
-        total += len(blob)
-        if len(blob) > MAX_FILE_BYTES:
-            skipped.append(inner + " (over 10 MB)")
-            continue
-        if total > MAX_ZIP_TOTAL:
-            return [], [], f"{name} unpacks to more than 30 MB. Send fewer files at a time."
+            blob = fh.read()
+        if ext == "pdf":
+            n = _pdf_pages(blob)
+            if pages + n > MAX_ZIP_PDF_PAGES:
+                skipped.append(f"{inner} ({n} pages)")
+                continue
+            pages += n
+        sent += len(blob)
         found.append({"name": inner, "mime": mime, "data": blob})
     return found, skipped, None
 
@@ -2352,9 +2385,9 @@ def file_parts(files):
     parts = []
     for f in files:
         data = f.getvalue()
-        if len(data) > MAX_FILE_BYTES:
-            return None, f"{f.name} is over 10 MB. Try a smaller file."
         ext = f.name.rsplit(".", 1)[-1].lower() if "." in f.name else ""
+        if len(data) > MAX_FILE_BYTES and ext != "zip":   # zips are unpacked a piece at a time
+            return None, f"{f.name} is over 10 MB. Try a smaller file, or put it in a zip."
         mime = FILE_TYPES.get(ext)
         if ext in OLD_OFFICE:
             return None, (f"{f.name} is an old {OLD_OFFICE[ext]} file. Open it in {OLD_OFFICE[ext]}, "
@@ -2624,8 +2657,9 @@ def file_label(files):
         zname, used, skipped = note
         label = f"\n\n📎 {zname} → " + ", ".join(used)
         if skipped:
-            label += "\n\n⚠️ Skipped (Troy can't read these): " + ", ".join(skipped[:8]) + \
-                (f" and {len(skipped) - 8} more" if len(skipped) > 8 else "")
+            label += ("\n\n⚠️ Not read this time (too much for one go, or a type Troy can't "
+                      "read) — send these next or by themselves: " + ", ".join(skipped[:15]) +
+                      (f" and {len(skipped) - 15} more" if len(skipped) > 15 else ""))
         others = [f for f in files if not f.name.lower().endswith(".zip")]
         return label + "".join(f"\n\n📎 {f.name}" for f in others)
     return _plain_file_label(files)
@@ -2959,7 +2993,7 @@ def study_take_files(named):
         if low.endswith(".pdf"):
             pdfs.append((name, data))
         elif low.endswith(".zip"):
-            inside, _, problem = unzip(name, data)
+            inside, _, problem = unzip(name, data, for_study=True)
             if problem:
                 st.session_state.study_note = problem
             pdfs += [(x["name"], x["data"]) for x in inside if x["mime"] == "application/pdf"]
