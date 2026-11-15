@@ -42,7 +42,7 @@ except OSError:
     _dir.mkdir(parents=True, exist_ok=True)
 LOG_FILE = _dir / "errors.jsonl"
 MAX_LOG = 200
-# Extra permanent copies of the log (e.g. E:\Troy\History on the laptop drive).
+# Extra permanent copies of the log (e.g. D:\Troy\History on the laptop drive).
 MIRRORS = []
 
 
@@ -675,7 +675,7 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
             mod.configure(Path(tmp) / "not-plugged-in")
             if mod.status() != "unplugged":
                 problems.append("an unplugged drive wasn't noticed")
-        return (not problems, "asks before looking outside E:\\Troy, fence holds, never overwrites, "
+        return (not problems, "asks before looking outside D:\\Troy, fence holds, never overwrites, "
                 "notices when unplugged" if not problems else "; ".join(problems))
     _check(results, "Drive: permission, fence, save, unplugged", t_drive)
     return results

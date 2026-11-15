@@ -22,7 +22,7 @@ from PIL import Image
 import troy_study
 import troy_doctor   # checkup, error log, double-check, self-repair
 import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
-import troy_drive    # Paul's external drive (E:) on the laptop
+import troy_drive    # Paul's external drive (D:) on the laptop
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -1364,7 +1364,7 @@ if "mem_sync_obj" not in st.session_state:
 troy_drive.configure(secret("TROY_DRIVE"))
 drive_state = troy_drive.status()
 if drive_state == "ready":
-    troy_doctor.add_mirror(troy_drive.history_file())   # problems kept for good on E:
+    troy_doctor.add_mirror(troy_drive.history_file())   # problems kept for good on D:
 if "drive_allowed" not in st.session_state:
     st.session_state.drive_allowed = set()   # folders Paul said yes to, this visit only
 
@@ -1419,7 +1419,7 @@ def save_current():
     }
     st.session_state.chat_id = cid
     queue_save()
-    troy_drive.save_chat(st.session_state.chats[cid])   # copy on E:\Troy\Chats (laptop)
+    troy_drive.save_chat(st.session_state.chats[cid])   # copy on D:\Troy\Chats (laptop)
 
 
 def new_gemini_chat(history=None):
@@ -1668,7 +1668,7 @@ with st.sidebar:
                     st.session_state.confirm_forget_all = False
                     st.rerun()
 
-    # ---- Troy's drive (E:) ----
+    # ---- Troy's drive (D:) ----
     with st.expander(f"Troy's drive ({troy_drive._label()})", key="drive_panel",
                      icon=":material/hard_drive:"):
         st.caption(troy_drive.status_line(drive_state))

@@ -1,14 +1,14 @@
-"""Troy's drive — Paul's external drive (E:) on his laptop, free storage for Troy.
+"""Troy's drive — Paul's external drive (D:) on his laptop, free storage for Troy.
 
-What Troy keeps there on his own (his folder, E:\\Troy — no asking needed):
+What Troy keeps there on his own (his folder, D:\\Troy — no asking needed):
     History\\problems.jsonl   every problem Troy ever logged (never resets)
     Chats\\                   a copy of every chat
     Memory\\                  backups of what Troy has learned about Paul
     Files\\                   files Troy makes for Paul
 
-Anywhere else on E:, Troy can LOOK (list folders, find and read files) but he
+Anywhere else on D:, Troy can LOOK (list folders, find and read files) but he
 asks Paul first — Allow once / Allow this folder / Deny — like Claude does.
-He never writes, moves or deletes anything outside E:\\Troy, and never touches
+He never writes, moves or deletes anything outside D:\\Troy, and never touches
 other drives (C: etc.).
 
 Only the laptop Troy can reach the drive. The phone Troy runs on Streamlit's
@@ -26,7 +26,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(os.environ.get("TROY_DRIVE") or "E:\\")
+ROOT = Path(os.environ.get("TROY_DRIVE") or "D:\\")
 FOLDER_NAME = "Troy"
 SUBFOLDERS = ("History", "Chats", "Memory", "Files")
 MAX_READ_CHARS = 150_000
@@ -38,7 +38,7 @@ SKIP_DIRS = {"$RECYCLE.BIN", "System Volume Information", "$Recycle.Bin", ".Tras
 
 def _root_path(root):
     root = str(root).strip().strip('"')
-    if re.fullmatch(r"[A-Za-z]:", root):   # "E:" alone means "current folder on E:" to Windows
+    if re.fullmatch(r"[A-Za-z]:", root):   # "D:" alone means "current folder on D:" to Windows
         root += "\\"
     return Path(root)
 
@@ -110,7 +110,7 @@ def in_troy_folder(real):
 
 
 def needs_permission(real, allowed):
-    """Inside E:\\Troy: never. Elsewhere: unless Paul allowed that folder this visit."""
+    """Inside D:\\Troy: never. Elsewhere: unless Paul allowed that folder this visit."""
     if in_troy_folder(real):
         return False
     for a in allowed:
@@ -129,7 +129,7 @@ TOOLS = [
     {"name": "drive_list",
      "description": "List what's in a folder on Paul's external drive. Use '' for the top of the drive.",
      "input_schema": {"type": "object", "properties": {
-         "path": {"type": "string", "description": "Folder path on the drive, e.g. 'Projects' or 'E:\\\\EPR'"}},
+         "path": {"type": "string", "description": "Folder path on the drive, e.g. 'Projects' or 'D:\\\\EPR'"}},
          "required": ["path"]}},
     {"name": "drive_find",
      "description": "Find files on Paul's drive whose names contain some text (searches inside a folder and its subfolders).",
