@@ -3068,10 +3068,32 @@ def render_study():
                     st.session_state.zip_pdfs = None
                     load_study_pdf(pname, pdata)
                     st.rerun()
+        # Laptop: PDFs and zips kept on Troy's drive (D:\Troy\Study) open with one tap.
+        if st.session_state.get("drive_on", True) and troy_drive.status() == "ready":
+            st.markdown(f"**From Troy's drive** — `{troy_drive.home() / 'Study'}`")
+            kept = troy_drive.study_files()
+            if not kept:
+                st.caption("Nothing there yet. Copy your PDFs or zips into that folder once, "
+                           "and they'll be here every time — no uploading.")
+            for i, p in enumerate(kept):
+                size = p.stat().st_size / (1024 * 1024)
+                icon = ":material/folder_zip:" if p.suffix.lower() == ".zip" else ":material/picture_as_pdf:"
+                if st.button(f"{p.name}  ·  {size:.1f} MB", key=f"drive_study_{i}", icon=icon,
+                             width="stretch"):
+                    with st.spinner(f"Opening {p.name}..."):
+                        study_take_files([(p.name, p.read_bytes())])
+                    st.rerun()
+            if st.button("Open the Study folder", key="open_study_folder", type="tertiary",
+                         icon=":material/folder_open:"):
+                troy_drive.open_study_folder()
         up = st.file_uploader("Add a PDF (or a zip of PDFs) to study", type=["pdf", "zip"],
                               key="study_upload")
         if up is not None and st.session_state.get("study_up_seen") != up.file_id:
             st.session_state.study_up_seen = up.file_id
+            kept_at = troy_drive.keep_for_study(up.name, up.getvalue()) \
+                if st.session_state.get("drive_on", True) else None
+            if kept_at:
+                st.toast(f"Saved on Troy's drive: {kept_at}", icon=":material/save:")
             study_take_files([(up.name, up.getvalue())])
             st.rerun()
         if st.button("Back to chat", key="study_back_chat", type="tertiary",

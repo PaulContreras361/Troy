@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("TROY_DRIVE") or "D:\\")
 FOLDER_NAME = "Troy"
-SUBFOLDERS = ("History", "Chats", "Memory", "Files")
+SUBFOLDERS = ("History", "Chats", "Memory", "Files", "Study")
 MAX_READ_CHARS = 150_000
 MAX_LIST = 200
 MAX_FIND = 100
@@ -355,6 +355,57 @@ def backup_memory(mem):
         (d / f"memory {datetime.now():%Y-%m-%d}.json").write_text(text, encoding="utf-8")
     except Exception:
         pass
+
+
+STUDY_TYPES = (".pdf", ".zip")
+MAX_STUDY_BYTES = 200 * 1024 * 1024
+
+
+def study_files(limit=60):
+    """PDFs and zips Paul keeps in Troy's own folder (Study first, then Files),
+    newest first — for "Study a PDF" on the laptop. Troy's folder, so no asking."""
+    if status() != "ready":
+        return []
+    found = []
+    for sub in ("Study", "Files"):
+        base = home() / sub
+        try:
+            for p in base.rglob("*"):
+                if p.is_file() and p.suffix.lower() in STUDY_TYPES and not p.name.startswith(".") \
+                        and p.stat().st_size <= MAX_STUDY_BYTES:
+                    found.append(p)
+        except OSError:
+            continue
+    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return found[:limit]
+
+
+def keep_for_study(name, data):
+    """Laptop: keep an uploaded PDF/zip in D:\\Troy\\Study so it's there next time.
+    Same file already there = nothing to do. Never overwrites a different file."""
+    if status() != "ready" or not name.lower().endswith(STUDY_TYPES):
+        return None
+    try:
+        folder = home() / "Study"
+        safe = re.sub(r'[<>:"/\\|?*]', "_", Path(name).name)
+        target = folder / safe
+        n = 2
+        while target.exists():
+            if target.stat().st_size == len(data):
+                return None                     # already kept
+            target = folder / f"{Path(safe).stem} ({n}){Path(safe).suffix}"
+            n += 1
+        target.write_bytes(data)
+        return str(target)
+    except OSError:
+        return None
+
+
+def open_study_folder():
+    if status() == "ready" and hasattr(os, "startfile"):
+        os.startfile(str(home() / "Study"))
+        return True
+    return False
 
 
 def open_troy_folder():
