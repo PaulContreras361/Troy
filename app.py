@@ -2693,10 +2693,26 @@ def abandon_tool_turn():
         st.session_state.tool_turn = None
 
 
+def hearing_problem(e):
+    """Plain-English reason Troy couldn't hear a recording."""
+    t = str(e)
+    if "429" in t or "RESOURCE_EXHAUSTED" in t or "quota" in t.lower():
+        return ("Troy's hearing (Google Gemini) hit today's free limit, so he couldn't write down "
+                "what you said. Type for now, or press Windows + H (laptop) / the 🎤 on your "
+                "phone keyboard and talk — it types for you. His hearing resets tomorrow.")
+    if "API key" in t or "401" in t or "403" in t or "PERMISSION" in t:
+        return "Troy's Gemini key was refused, so he couldn't hear you. Check the key in Settings."
+    return ("Troy couldn't make out that recording. Try again, or press Windows + H (laptop) / "
+            "the 🎤 on your phone keyboard and talk — it types for you.")
+
+
 def transcribe(audio_bytes, mime):
     """Claude can't hear audio, so Gemini writes down what Paul said."""
     last_error = None
-    for model in ("gemini-2.5-flash-lite", "gemini-2.5-flash"):
+    # Newest first: Google cut the old 2.5 free limits, so try the current
+    # models (each has its own daily limit) before falling back to 2.5.
+    for model in ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest",
+                  "gemini-2.5-flash-lite", "gemini-2.5-flash"):
         try:
             r = st.session_state.client.models.generate_content(
                 model=model,
@@ -3328,6 +3344,7 @@ if talk is not None and getattr(talk, "utterance", None):
         except Exception as e:
             troy_doctor.log_error("writing down what Paul said in Talk", e)
             talk_said = None
+            st.session_state.talk_note = hearing_problem(e)
     if talk_said and talk_said.strip(" .") :
         auto_speak = True  # in a conversation Troy always answers out loud
         if st.session_state.study_on and st.session_state.study:
@@ -3368,8 +3385,7 @@ if st.session_state.study_on and (prompt or send_voice or attached):
             st.rerun()
         except Exception as e:
             troy_doctor.log_error("writing down a voice message", e)
-            st.warning("Troy couldn't make out that recording. Try again, or tap the 🎤 on "
-                       "your keyboard and talk — it types for you.")
+            st.warning(hearing_problem(e))
     else:
         ask_study_question(prompt)
         st.session_state.hide_keyboard = True
@@ -3398,8 +3414,7 @@ elif prompt or send_voice or ask_about_files:
                 st.rerun()
             except Exception as e:
                 troy_doctor.log_error("writing down a voice message", e)
-                st.warning("Troy couldn't make out that recording. Try again, or tap "
-                           "the 🎤 on your keyboard and talk — it types for you.")
+                st.warning(hearing_problem(e))
         else:
             audio_part = genai.types.Part.from_bytes(data=audio_bytes, mime_type=mime)
             note = "This is Paul's voice message. Reply to what he said."
