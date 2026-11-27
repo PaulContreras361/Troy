@@ -359,19 +359,74 @@ SPEAKER_JS = """
   };
   // Speak a list of sentences with the Sentence Pause between them.
   A.gen = 0;
-  A.sayAll = (utterances) => {
+  // ---- "Speak any time": Troy's voice fixes itself ----
+  // 1) Edge/Chrome won't let a page talk before the first click or key press:
+  //    hold what Troy wanted to say and say it on that first click.
+  // 2) Edge/Chrome's speech engine can get stuck (paused/frozen): kick it
+  //    (cancel + resume) before every reply, and keep it awake while talking.
+  // 3) An online "Natural" voice can fail on a network hiccup: say the rest
+  //    with a built-in voice instead of going silent.
+  A.pending = null;
+  const active = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+  const sayPending = () => {
+    const job = A.pending;
+    A.pending = null;
+    if (job) job();
+  };
+  ["pointerdown", "click", "keydown", "touchend"].forEach(e =>
+    document.addEventListener(e, (ev) => {
+      const t = ev.target;
+      // Mic or send = Paul wants the floor: drop what was waiting, don't talk over him.
+      if (t && t.closest && t.closest('[data-testid="stChatInputMicButton"],'
+          + '[data-testid="stChatInputSubmitButton"]')) { A.pending = null; return; }
+      setTimeout(sayPending, 0);
+    }, { capture: true }));
+  A.kick = () => {
     if (!window.speechSynthesis) return;
+    try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
+  };
+  setInterval(() => {
+    if (window.speechSynthesis && speechSynthesis.speaking && speechSynthesis.paused) {
+      try { speechSynthesis.resume(); } catch (e) {}
+    }
+  }, 3000);
+  const localVoice = () => {
+    const v = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang) && v.localService);
+    return v.find(x => /en[-_]US/i.test(x.lang)) || v[0] || null;
+  };
+  A.sayAll = (utterances) => {
+    if (!window.speechSynthesis || !utterances.length) return;
+    if (!active()) { A.pending = () => A.sayAll(utterances); return; }
     // Safety net: the phone voice never talks over the human voice.
     try { A.el.pause(); } catch (e) {}
     try { if (A.eq) A.eq.el.pause(); } catch (e) {}
     if (window.troySession) window.troySession("playback");
-    const pause = A.cfg().pause * 1000, gen = A.gen;
-    if (!pause) { utterances.forEach(u => speechSynthesis.speak(u)); return; }
-    let i = 0;
+    try { speechSynthesis.cancel(); speechSynthesis.resume(); } catch (e) {}
+    const pause = A.cfg().pause * 1000, gen = ++A.gen;
+    let i = 0, failedOver = false;
     const next = () => {
       if (gen !== A.gen || i >= utterances.length) return;
       const u = utterances[i++], done = u.onend;
       u.onend = (e) => { if (done) done(e); setTimeout(next, pause); };
+      u.onerror = (e) => {
+        if (gen !== A.gen) return;
+        const why = e && e.error;
+        if (why === "interrupted" || why === "canceled") return;
+        if (why === "not-allowed") {       // blocked: say it from here on the next click
+          const rest = utterances.slice(i - 1);
+          A.pending = () => A.sayAll(rest);
+          return;
+        }
+        // Voice failed (often an online voice): switch to a built-in voice once.
+        const lv = localVoice();
+        if (!failedOver && lv) {
+          failedOver = true;
+          utterances.slice(i - 1).forEach(x => { try { x.voice = lv; x.lang = lv.lang; } catch (er) {} });
+          i -= 1;
+        }
+        setTimeout(next, 50);
+      };
+      A.kick();
       speechSynthesis.speak(u);
     };
     next();
@@ -428,7 +483,11 @@ SPEAKER_JS = """
     el.src = A.url;
     el.preservesPitch = true; el.webkitPreservesPitch = true;
     el.playbackRate = c.rate;
-    return el.play();
+    const p = el.play();
+    if (p && p.catch) p.catch((e) => {
+      if (e && e.name === "NotAllowedError") A.pending = () => { el.play().catch(() => {}); };
+    });
+    return p;
   };
 })();
 </script>
@@ -3031,7 +3090,7 @@ def render_study():
             if st.button(f"Continue “{saved['name']}” — section {saved['idx'] + 1} of {n}",
                          key="study_resume", icon=":material/play_arrow:", type="primary"):
                 st.session_state.study = dict(saved, qa={})
-                st.session_state.study_autoread = False
+                st.session_state.study_autoread = True   # Troy picks up reading right away
                 st.rerun()
         if st.session_state.get("last_pdf"):
             name = st.session_state.last_pdf["name"]
