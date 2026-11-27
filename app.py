@@ -2090,7 +2090,9 @@ if not st.session_state.study_on and st.session_state.get("last_pdf"):
 
 # One message box, like Claude's: ＋ for files, the text, a mic, and send.
 submission = st.chat_input(
-    "Ask Troy about this section…" if st.session_state.study_on else "How can I help you today?",
+    ("Ask Troy about this section…" if st.session_state.study else
+     "Talk to Troy, or tap ＋ to add a PDF…") if st.session_state.study_on
+    else "How can I help you today?",
     key="composer",
     max_chars=MAX_PROMPT_CHARS,
     accept_file="multiple",
@@ -3272,6 +3274,9 @@ if talk is not None and getattr(talk, "utterance", None):
         if st.session_state.study_on and st.session_state.study:
             ask_study_question(talk_said)
         else:
+            # No PDF open yet: talk to Troy like normal (show the chat so Paul
+            # sees and hears the answer).
+            st.session_state.study_on = False
             send_to_troy("🎤 " + talk_said, [], talk_said)
         spoke = True
     elif not api_key:
@@ -3280,6 +3285,12 @@ if talk is not None and getattr(talk, "utterance", None):
     st.rerun()
 if st.session_state.get("talk_note"):
     st.warning(st.session_state.pop("talk_note"))
+
+# Study page with no PDF open yet: talking or typing goes to Troy like normal
+# (no more "Add a PDF first"). A PDF added with ＋ still opens in Study.
+if (st.session_state.study_on and not st.session_state.study
+        and (prompt or send_voice) and not attached):
+    st.session_state.study_on = False
 
 if st.session_state.study_on and (prompt or send_voice or attached):
     has_files = bool(attached)
