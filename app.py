@@ -2074,6 +2074,12 @@ if _startup_bad and not st.session_state.get("startup_warned"):
                f"{_startup_bad[0]['note']}. Open ☰ → Troy's health.")
 
 
+@st.cache_resource
+def _learn_pool():
+    from concurrent.futures import ThreadPoolExecutor
+    return ThreadPoolExecutor(max_workers=2)
+
+
 def make_voice(msg):
     """Fill in msg['audio'], or a note saying why the device voice is used."""
     try:
@@ -2102,12 +2108,20 @@ for _note in st.session_state.pop("memory_notes", []):
     st.toast(_note, icon=":material/psychology:")
 
 # ---- Show the conversation so far (Study mode draws its own screen later) ----
-for msg in ([] if st.session_state.study_on else st.session_state.messages):
+_all_msgs = [] if st.session_state.study_on else st.session_state.messages
+_SHOW = 30   # Speed rev: long chats draw the newest 30; older ones on request
+if len(_all_msgs) > _SHOW and not st.session_state.get("show_all_msgs"):
+    if st.button(f"Show {len(_all_msgs) - _SHOW} earlier messages", key="show_earlier"):
+        st.session_state.show_all_msgs = True
+        st.rerun()
+    _all_msgs = _all_msgs[-_SHOW:]
+for _i, msg in enumerate(_all_msgs):
+    _recent = _i >= len(_all_msgs) - 6      # only the newest replies get a speech player
     with st.chat_message(msg["role"]):
         st.write(msg["text"])
         if msg.get("how"):
             st.caption("🧠 " + msg["how"])
-        if msg["role"] == "assistant":
+        if msg["role"] == "assistant" and (_recent or msg.get("pending_voice") or msg.get("autoplay")):
             autoplay = msg.pop("autoplay", False) and auto_speak
             if msg.pop("pending_voice", False):
                 make_voice(msg)
@@ -2542,6 +2556,27 @@ def claude_messages():
 BUSY_CODES = (429, 500, 502, 503, 504, 529)
 
 
+def claude_stream(on_text=None, **kw):
+    """Speed rev: like claude_create, but the words come in as Claude writes them.
+    on_text(text_so_far) is called as they arrive. Falls back to claude_create on trouble
+    before any words have arrived."""
+    shown = ""
+    try:
+        with st.session_state.claude.messages.stream(**kw) as s:
+            for piece in s.text_stream:
+                shown += piece
+                if on_text:
+                    try:
+                        on_text(shown)
+                    except Exception:
+                        on_text = None      # screen box gone: keep collecting quietly
+            return s.get_final_message()
+    except Exception:
+        if shown:
+            raise
+        return claude_create(**kw)
+
+
 def claude_create(**kw):
     """Call Claude and adjust on the spot instead of failing:
     busy or a dropped connection -> wait a moment and try again (twice);
@@ -2586,7 +2621,7 @@ def think_kwargs(text, has_files, max_tokens=CLAUDE_MAX_REPLY_TOKENS):
     if think:
         kw["max_tokens"] = max(max_tokens, 16_000)   # room to think, then answer
         kw["thinking"] = {"type": "adaptive"}
-        kw["output_config"] = {"effort": "high"}
+        kw["output_config"] = {"effort": "high" if think_mode == "deep" else "medium"}   # Speed rev
     return kw
 
 
@@ -2597,7 +2632,8 @@ def ask_claude(files, text):
         {"role": "user", "content": claude_blocks(files, text)}
     )
     st.session_state.tool_turn = {"kw": think_kwargs(text, bool(files)), "extra": [],
-                                  "files": files, "text": text}
+                                  "files": files, "text": text,
+                                  "on_text": st.session_state.get("_live_text")}
     try:
         return run_claude_turn()
     except Exception:
@@ -2615,7 +2651,10 @@ def run_claude_turn():
         kw = dict(turn["kw"])
         if use_tools:
             kw["tools"] = troy_drive.TOOLS
-        response = claude_create(**kw, system=troy_system(),
+        # Speed rev: instructions + memory are cached, and the reply streams onto the screen
+        response = claude_stream(on_text=turn.get("on_text"), **kw,
+                                 system=[{"type": "text", "text": troy_system(),
+                                          "cache_control": {"type": "ephemeral"}}],
                                  messages=claude_messages() + turn["extra"])
         if getattr(response, "stop_reason", None) != "tool_use":
             answer = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
@@ -2660,6 +2699,7 @@ def settle_tool_calls(turn):
 def answer_permission(choice):
     """Paul tapped Allow once / Allow this folder / Deny on Troy's request."""
     turn = st.session_state.tool_turn
+    turn["on_text"] = None          # Speed rev: the old live box is gone after a rerun
     ask = turn.pop("ask")
     if choice == "deny":
         result = ("Paul said no to that. Don't try it again unless he asks; answer with what "
@@ -2758,8 +2798,15 @@ def send_to_troy(user_text, files, text, audio=None):
     try:
         if brain == "claude":
             _, _think, _ = troy_memory.thinking_plan(think_mode, text, bool(files))
-            with st.spinner("Troy is thinking it through..." if _think else "Troy is answering..."):
+            # Speed rev: show Troy's words as he writes them
+            with st.chat_message("user"):
+                st.write(user_text)
+            with st.chat_message("assistant"):
+                _live = st.empty()
+                _live.caption("🧠 Thinking it through…" if _think else "Answering…")
+                st.session_state["_live_text"] = lambda t: _live.markdown(t + " ▌")
                 answer = ask_claude(files, text)
+                st.session_state.pop("_live_text", None)
             if answer is None:          # waiting for Paul's OK on the drive
                 save_current()
                 return
@@ -2786,7 +2833,7 @@ def finish_reply(answer, ok, files, text):
             checked, footer = troy_doctor.double_check(
                 st.session_state.claude,
                 (st.session_state.get("last_think") or (claude_model,))[0],
-                claude_blocks(files, "")[:-1], text, answer)
+                claude_blocks(files, "")[:-1], text, answer, rounds=1)   # Speed rev: one pass
         if checked != answer and st.session_state.claude_history:
             st.session_state.claude_history[-1]["content"] = checked   # Troy remembers the fixed one
         answer = checked + (("\n\n" + footer) if footer else "")
@@ -3428,16 +3475,21 @@ elif prompt or send_voice or ask_about_files:
 
 
 # ---- Learning: after the reply is on screen, Troy keeps what's worth remembering ----
-if st.session_state.learn_queue:
+# Speed rev: learning runs in the background; its result is picked up on the next screen
+_lf = st.session_state.get("learn_future")
+if _lf is not None and _lf.done():
+    st.session_state.learn_future = None
+    try:
+        _mem, _notes = _lf.result()
+        if _notes:
+            save_memory(_mem)
+            for _n in _notes[:3]:
+                st.toast(_n, icon=":material/psychology:")
+    except Exception as e:
+        troy_doctor.log_error("learning from the chat", e)
+if st.session_state.learn_queue and st.session_state.get("learn_future") is None:
     _paul, _troy = st.session_state.learn_queue.pop(0)
     st.session_state.learn_queue = []
     if brain == "claude" and learn_on:
-        try:
-            _mem, _notes = troy_memory.learn(st.session_state.claude, st.session_state.memory,
-                                             _paul, _troy)
-            if _notes:
-                save_memory(_mem)
-                st.session_state.memory_notes = _notes[:3]
-                st.rerun()   # shows the "Learned: …" note and saves it on this device
-        except Exception as e:
-            troy_doctor.log_error("learning from the chat", e)
+        st.session_state.learn_future = _learn_pool().submit(
+            troy_memory.learn, st.session_state.claude, dict(st.session_state.memory), _paul, _troy)

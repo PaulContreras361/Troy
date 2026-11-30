@@ -242,17 +242,16 @@ THINK_MODES = {
 }
 FAST_MODEL = "claude-haiku-5-5"
 SMART_MODEL = "claude-sonnet-5-5"
-_REAL_WORK = re.compile(
-    r"\b(why|how (do|does|can|should|would|to)|plan|compare|calculat|math|formula|code|script|"
-    r"python|html|bug|fix|build|design|explain|analy[sz]|review|check|step[- ]by[- ]step|"
-    r"write|draft|epr|excel|spreadsheet|tracker|permit|procedure|coordinate|survey|map|"
-    r"estimate|decide|should i|pros and cons|figure out|troubleshoot|error|repair|recipe|budget)\b",
+_REAL_WORK = re.compile(   # Speed rev: only real work gets Sonnet + thinking; everyday questions stay quick
+    r"\b(plan|compare|calculat|math|formula|code|script|python|html|bug|build|design|analy[sz]|"
+    r"step[- ]by[- ]step|epr|excel|spreadsheet|tracker|permit|procedure|coordinate|survey|"
+    r"estimate|pros and cons|figure out|troubleshoot|repair|drawing|point table|dxf)\b",
     re.I)
 
 
 def needs_deep_thought(text, has_files):
     t = (text or "").strip()
-    return has_files or len(t) > 280 or t.count("?") > 1 or bool(_REAL_WORK.search(t))
+    return has_files or len(t) > 500 or bool(_REAL_WORK.search(t))
 
 
 def thinking_plan(mode, text, has_files):
