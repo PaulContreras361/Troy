@@ -682,6 +682,9 @@ LESSONS FROM CLAUDE'S REVIEW OF TROY'S WORK (WE 12/06/2026 — do not repeat the
 - A new EPR on the Folder that is missing from the Master gets a Master row (that part Troy got
   right). Fill only what the Folder or Paul gives you; leave the rest blank and list it as a
   question. Don't copy another row's department, expiration or file path without saying so.
+- Paired EPRs are normal: a code with a "-1" (e.g. HKC12 and HKC12-1) is one project split into
+  two EPRs. They may share both departments, the expiration date and the file path — that is
+  correct (Paul confirmed 12/05/2026), not a copy error. Don't flag it.
 - Every pass: Folder A3 "As of" = today; A2 on DJ Summary, Master and Completed = the new Rev;
   freeze panes Folder C5, Master D5, Completed C5, DJ Summary A5; filters reach the last row.
 - Run excel_epr_check first and last. Save only when it says ALL CLEAR; put every "FOR PAUL TO
