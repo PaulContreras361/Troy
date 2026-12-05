@@ -483,8 +483,17 @@ def t_epr_check(_):
     # Completions waiting to move (only a filled Excavation End Date counts)
     for r in master_rows:
         if filled(M[f"Y{r}"].value):
-            problems.append(f"Master row {r} {M[f'B{r}'].value}: Excavation End Date filled — "
-                            "move to Completed (Date Received order) if the Folder confirms")
+            code = re.sub(r"[^A-Z0-9]", "", str(M[f"B{r}"].value).upper())
+            frow = next((fr for fr in folder_rows if code and code in
+                         re.sub(r"[^A-Z0-9]", "", str(F[f"B{fr}"].value).upper())), None)
+            done = frow and filled(F[f"F{frow}"].value) and not filled(F[f"G{frow}"].value)
+            if done:
+                problems.append(f"Master row {r} {M[f'B{r}'].value}: Excavation End Date filled and Folder "
+                                f"#{F[f'A{frow}'].value} is Completed — move to Completed (Date Received order)")
+            else:
+                pauls.append(f"Master row {r} {M[f'B{r}'].value}: Excavation End Date filled but the Folder "
+                             f"{'#' + str(F[f'A{frow}'].value) + ' is not marked Completed' if frow else 'entry was not found'}"
+                             " — mark it Completed on the Folder so it can move?")
 
     # DJ weekly EPR ID lists must match the Folder's Date Received
     for r in range(1, D.max_row + 1):
@@ -502,6 +511,11 @@ def t_epr_check(_):
 
     # Expired / expiring (extension end date wins when there is one)
     for r in master_rows:
+        if filled(M[f"Y{r}"].value):
+            continue                      # job finished: it's a move, not an expiry question
+        if isinstance(M[f"U{r}"].value, datetime) and not isinstance(M[f"V{r}"].value, datetime):
+            pauls.append(f"Master {M[f'B{r}'].value}: date {M[f'U{r}'].value:%m/%d} is in Extension Date (U) "
+                         "but Extension End Date (V) is blank — is it the new end date?")
         end = M[f"V{r}"].value if isinstance(M[f"V{r}"].value, datetime) else M[f"S{r}"].value
         if isinstance(end, datetime):
             days = (end - today).days
