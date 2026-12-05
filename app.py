@@ -1,6 +1,7 @@
 import sys
 import array
 import base64
+import hashlib
 import html
 import json
 import zipfile
@@ -499,7 +500,11 @@ SPEAKER_JS = """
   stopBtn.type = "button";
   stopBtn.className = "troy-stop";
   stopBtn.setAttribute("aria-label", "Stop Troy talking");
-  stopBtn.innerHTML = '<span class="troy-stop-sq"></span>Stop';
+  // (No HTML tags in strings here: Streamlit's page handling breaks this whole script on them.)
+  const sq = document.createElement("span");
+  sq.className = "troy-stop-sq";
+  stopBtn.appendChild(sq);
+  stopBtn.appendChild(document.createTextNode("Stop"));
   stopBtn.addEventListener("click", (e) => { e.stopPropagation(); A.floor(); stopBtn.hidden = true; });
   stopBtn.hidden = true;
   const css = document.createElement("style");
@@ -861,8 +866,13 @@ export default function(component) {
 """
 
 
+TALK_VERSION = hashlib.md5((TALK_HTML + TALK_CSS + TALK_JS).encode()).hexdigest()[:10]
+
+
 @st.cache_resource
-def troy_talk():
+def troy_talk(version=TALK_VERSION):
+    """The Talk button. `version` changes whenever its code changes, so an update
+    on GitHub reaches the live app without needing a reboot."""
     return st.components.v2.component(
         "troy_talk", html=TALK_HTML, css=TALK_CSS, js=TALK_JS, isolate_styles=False
     )
@@ -1341,7 +1351,7 @@ auto_speak = st.bottom.container(key="voice_dock").toggle(
 if "talk_rev" not in st.session_state:
     st.session_state.talk_rev = uuid4().hex
 with st.bottom.container(key="talk_dock"):
-    talk = troy_talk()(
+    talk = troy_talk(TALK_VERSION)(
         data={"rev": st.session_state.talk_rev},
         key="troy_talk", on_utterance_change=lambda: None,
     )
