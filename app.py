@@ -2661,7 +2661,7 @@ def claude_create(**kw):
             time.sleep(2 + 2 * attempt)
         except anthropic.APIStatusError as e:
             code = getattr(e, "status_code", 0)
-            if code == 400 and "thinking" in kw and re.search(
+            if code == 400 and "thinking" in kw and "signature" not in str(e).lower() and re.search(
                     r"thinking|adaptive|effort|output_config", str(e), re.I):
                 # This model doesn't take the thinking setting: answer without it.
                 troy_doctor.log_error(f"{kw['model']} refused the thinking setting — answered "
@@ -2711,6 +2711,10 @@ def ask_claude(files, text):
               "thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}}
         st.session_state.last_think = (kw["model"], "Worked on your workbook · Sonnet")
     st.session_state.tool_turn = {"kw": kw, "extra": [],
+                                  # Frozen for the whole job: Claude rejects his own earlier
+                                  # thinking if the instructions change between steps (the
+                                  # clock in them ticks over on long jobs).
+                                  "system": troy_system(),
                                   "files": files, "text": text,
                                   "on_text": st.session_state.get("_live_text")}
     try:
@@ -2733,22 +2737,39 @@ def run_claude_turn():
         kw = dict(turn["kw"])
         if tools:
             kw["tools"] = tools
-        msgs = claude_messages() + turn["extra"]
-        if editing and msgs:
-            # Cache everything up to the newest message so the workbook text isn't paid for
-            # again on every step.
-            last = dict(msgs[-1])
+        base = claude_messages()
+        if editing and base:
+            # Cache Paul's message (with the workbook) so it isn't paid for again on every
+            # step. Always the same spot, so every step sends the same conversation.
+            last = dict(base[-1])
             c = last["content"]
             c = [{"type": "text", "text": c}] if isinstance(c, str) else [dict(b) for b in c]
             if c:
                 c[-1]["cache_control"] = {"type": "ephemeral"}
             last["content"] = c
-            msgs = msgs[:-1] + [last]
+            base = base[:-1] + [last]
+        system = [{"type": "text", "text": turn.get("system") or troy_system(),
+                   "cache_control": {"type": "ephemeral"}}]
         # Speed rev: instructions + memory are cached, and the reply streams onto the screen
-        response = claude_stream(on_text=turn.get("on_text"), **kw,
-                                 system=[{"type": "text", "text": troy_system(),
-                                          "cache_control": {"type": "ephemeral"}}],
-                                 messages=msgs)
+        try:
+            response = claude_stream(on_text=turn.get("on_text"), **kw, system=system,
+                                     messages=base + turn["extra"])
+        except anthropic.APIStatusError as e:
+            if "signature" not in str(e).lower() or turn.get("stripped"):
+                raise
+            # Safety net: drop the earlier thinking and finish the job without thinking.
+            troy_doctor.log_error("thinking signature refused — finishing without thinking", e)
+            turn["stripped"] = True
+            for m in turn["extra"]:
+                if m["role"] == "assistant" and isinstance(m["content"], list):
+                    m["content"] = [b for b in m["content"]
+                                    if b.get("type") not in ("thinking", "redacted_thinking")]
+            turn["kw"].pop("thinking", None)
+            turn["kw"].pop("output_config", None)
+            kw.pop("thinking", None)
+            kw.pop("output_config", None)
+            response = claude_stream(on_text=turn.get("on_text"), **kw, system=system,
+                                     messages=base + turn["extra"])
         if getattr(response, "stop_reason", None) != "tool_use":
             answer = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
             st.session_state.claude_history.append(
