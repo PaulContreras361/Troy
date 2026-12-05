@@ -143,8 +143,22 @@ def _set(ws, ref, value, fmt=None):
         _book()["log"].append(f"{ws.title}!{ref}: '{_show(old)}' → '{_show(value)}'")
 
 
+AMBER = "FFFFE699"      # Paul's amber marker (missing/"Not Recorded" date) — belongs to its EPR
+
+
+def _band(ws, ref):
+    """The row's normal shading, read from column C (never carries a marker)."""
+    return copy(ws[re.sub(r"[A-Z]+", "C", ref.upper(), count=1)].fill)
+
+
 def _move_value(ws, src, dst):
-    """Move one cell's content (formula shifted to its new row) — styles stay put."""
+    """Move one cell's content (formula shifted to its new row). Row shading stays put, but
+    Paul's amber marker moves WITH its EPR (lesson from Rev 4, WE 12/06/2026)."""
+    s_amber = ws[src].fill.fgColor.rgb == AMBER
+    if s_amber:
+        ws[dst].fill = copy(ws[src].fill)
+    elif ws[dst].fill.fgColor.rgb == AMBER:
+        ws[dst].fill = _band(ws, dst)
     v = ws[src].value
     if isinstance(v, str) and v.startswith("="):
         v = Translator(v, origin=src).translate_formula(dst)
@@ -290,6 +304,8 @@ def t_remove_row(a):
             _move_value(ws, f"{col}{r + 1}", f"{col}{r}")
     for c in range(c1, c2 + 1):
         ws.cell(last, c).value = None
+        if ws.cell(last, c).fill.fgColor.rgb == AMBER:
+            ws.cell(last, c).fill = _band(ws, ws.cell(last, c).coordinate)
     _book()["log"].append(f"{ws.title}: removed row {row} ({gone[:120]}) — rows {row + 1}-{last} shifted up")
     return f"Removed row {row} on '{ws.title}' by shifting rows {row + 1}-{last} up. Formulas were re-pointed. Renumber any # column now."
 
@@ -306,6 +322,8 @@ def t_open_row(a):
             _move_value(ws, f"{col}{r - 1}", f"{col}{r}")
     for c in range(c1, c2 + 1):
         ws.cell(row, c).value = None
+        if ws.cell(row, c).fill.fgColor.rgb == AMBER:
+            ws.cell(row, c).fill = _band(ws, ws.cell(row, c).coordinate)
     _book()["log"].append(f"{ws.title}: opened an empty row at {row} — rows {row}-{last - 1} shifted down")
     return f"Row {row} on '{ws.title}' is now empty; rows below moved down one. Formulas were re-pointed."
 
@@ -696,6 +714,13 @@ LESSONS FROM CLAUDE'S REVIEW OF TROY'S WORK (WE 12/06/2026 — do not repeat the
 - A new EPR on the Folder that is missing from the Master gets a Master row (that part Troy got
   right). Fill only what the Folder or Paul gives you; leave the rest blank and list it as a
   question. Don't copy another row's department, expiration or file path without saying so.
+- Amber cells are Paul's markers (missing date / "Not Recorded"), even on an empty cell. They
+  belong to the EPR: when rows shift, the marker moves with it (the tools do this). A moved-in
+  row gets amber only on its own blank O/P/Q dates ("Not Recorded"), never copied from a
+  neighbor's marker.
+- Paul's answers on extensions: the new end date goes in Extension End Date (V), not U; an
+  extended EPR gets Extended checked on the Folder and moves to EXPIRING SOON (D = "Active since
+  <Excavation Start>" or "Received <date>", F = live Days Remaining formula, G = "Extended").
 - Paired EPRs are normal: a code with a "-1" (e.g. HKC12 and HKC12-1) is one project split into
   two EPRs. They may share both departments, the expiration date and the file path — that is
   correct (Paul confirmed 12/05/2026), not a copy error. Don't flag it.
