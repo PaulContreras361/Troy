@@ -23,6 +23,7 @@ import troy_study
 import troy_doctor   # checkup, error log, double-check, self-repair
 import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
 import troy_drive    # Paul's external drive (D:) on the laptop
+import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -247,9 +248,20 @@ SPEAKER_JS = """
     // whichever voice he's using (human voice or phone voice).
     const mic = t.closest('[data-testid="stChatInputMicButton"]');
     const send = t.closest('[data-testid="stChatInputSubmitButton"]');
-    if ((mic || send) && window.troyAudio) window.troyAudio.stop();
+    if ((mic || send) && window.troyAudio) window.troyAudio.floor();
+    if (send && window.troyTalk && window.troyTalk.end) window.troyTalk.end();
     if (mic) session("play-and-record");
   }, { capture: true }));
+  // Pressing Enter to send (laptop) never touches the send button, so it has to
+  // stop Troy too — otherwise the old reply keeps talking over the new one.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    const t = e.target;
+    if (!t || !t.closest || !t.closest('[data-testid="stChatInput"]')) return;
+    if (!(t.value || "").trim()) return;
+    if (window.troyAudio) window.troyAudio.floor();
+    if (window.troyTalk && window.troyTalk.end) window.troyTalk.end();
+  }, { capture: true });
   window.troySession = session;
   const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
   const A = window.troyAudio = { el: new Audio(), unlocked: false, url: null };
@@ -368,17 +380,21 @@ SPEAKER_JS = """
   //    with a built-in voice instead of going silent.
   A.pending = null;
   const active = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+  A.hold = (job) => { A.pending = job; A.pendingAt = Date.now(); };
   const sayPending = () => {
     const job = A.pending;
     A.pending = null;
-    if (job) job();
+    // Only a reply that was JUST blocked gets said late; an old one never
+    // pops up later on top of a newer conversation.
+    if (job && Date.now() - (A.pendingAt || 0) < 15000) job();
   };
   ["pointerdown", "click", "keydown", "touchend"].forEach(e =>
     document.addEventListener(e, (ev) => {
       const t = ev.target;
       // Mic or send = Paul wants the floor: drop what was waiting, don't talk over him.
+      // Typing in the message box doesn't count either.
       if (t && t.closest && t.closest('[data-testid="stChatInputMicButton"],'
-          + '[data-testid="stChatInputSubmitButton"]')) { A.pending = null; return; }
+          + '[data-testid="stChatInputSubmitButton"],[data-testid="stChatInput"]')) { A.pending = null; return; }
       setTimeout(sayPending, 0);
     }, { capture: true }));
   A.kick = () => {
@@ -396,7 +412,7 @@ SPEAKER_JS = """
   };
   A.sayAll = (utterances) => {
     if (!window.speechSynthesis || !utterances.length) return;
-    if (!active()) { A.pending = () => A.sayAll(utterances); return; }
+    if (!active()) { A.hold(() => A.sayAll(utterances)); return; }
     // Safety net: the phone voice never talks over the human voice.
     try { A.el.pause(); } catch (e) {}
     try { if (A.eq) A.eq.el.pause(); } catch (e) {}
@@ -414,7 +430,7 @@ SPEAKER_JS = """
         if (why === "interrupted" || why === "canceled") return;
         if (why === "not-allowed") {       // blocked: say it from here on the next click
           const rest = utterances.slice(i - 1);
-          A.pending = () => A.sayAll(rest);
+          A.hold(() => A.sayAll(rest));
           return;
         }
         // Voice failed (often an online voice): switch to a built-in voice once.
@@ -466,7 +482,37 @@ SPEAKER_JS = """
     try { A.el.pause(); } catch (e) {}
     try { if (A.eq) A.eq.el.pause(); } catch (e) {}
     if (window.speechSynthesis) window.speechSynthesis.cancel();
+    // The players under each reply are separate: pause those too, so two
+    // voices can never play at once.
+    document.querySelectorAll("audio, video").forEach(m => { try { m.pause(); } catch (e) {} });
   };
+  // Paul takes the floor: stop talking AND drop anything waiting to be said.
+  A.floor = () => { A.pending = null; A.stop(); };
+  A.speaking = () => {
+    const playing = m => m && !m.paused && !m.ended && m.currentTime > 0;
+    return playing(A.el) || (A.eq && playing(A.eq.el)) ||
+      [...document.querySelectorAll("audio")].some(playing) ||
+      !!(window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending));
+  };
+  // A Stop button like Claude's: shows only while Troy is talking.
+  const stopBtn = document.createElement("button");
+  stopBtn.type = "button";
+  stopBtn.className = "troy-stop";
+  stopBtn.setAttribute("aria-label", "Stop Troy talking");
+  stopBtn.innerHTML = '<span class="troy-stop-sq"></span>Stop';
+  stopBtn.addEventListener("click", (e) => { e.stopPropagation(); A.floor(); stopBtn.hidden = true; });
+  stopBtn.hidden = true;
+  const css = document.createElement("style");
+  css.textContent = ".troy-stop{position:fixed;left:50%;transform:translateX(-50%);" +
+    "bottom:calc(9.5rem + var(--troy-lift,0px));z-index:1000;display:inline-flex;align-items:center;" +
+    "gap:.5rem;padding:.55rem 1.1rem;border-radius:999px;border:1px solid rgba(128,128,128,.5);" +
+    "background:#2a2a28;color:#f2f2f0;font:600 .95rem system-ui,sans-serif;cursor:pointer;" +
+    "box-shadow:0 4px 14px rgba(0,0,0,.35)}.troy-stop[hidden]{display:none}" +
+    ".troy-stop-sq{width:.7rem;height:.7rem;border-radius:2px;background:currentColor}";
+  document.head.appendChild(css);
+  const addStop = () => { if (document.body && !stopBtn.isConnected) document.body.appendChild(stopBtn); };
+  addStop();
+  setInterval(() => { addStop(); stopBtn.hidden = !A.speaking(); }, 300);
   A.play = (b64) => {
     A.stop();
     if (window.troySession) window.troySession("playback");
@@ -485,7 +531,7 @@ SPEAKER_JS = """
     el.playbackRate = c.rate;
     const p = el.play();
     if (p && p.catch) p.catch((e) => {
-      if (e && e.name === "NotAllowedError") A.pending = () => { el.play().catch(() => {}); };
+      if (e && e.name === "NotAllowedError") A.hold(() => { el.play().catch(() => {}); });
     });
     return p;
   };
@@ -669,6 +715,13 @@ export default function(component) {
   }
   T.show = show;
   show(T.state);
+  // Paul typed and sent a message: hands-free mode ends, so the two
+  // conversations never talk over each other. Tap Talk to start it again.
+  T.end = () => {
+    if (!T.on) return;
+    T.on = false; stopMic(); show("off");
+    session("playback");
+  };
 
   const session = (t) => { if (window.troySession) window.troySession(t); };
   const audio = () => window.troyAudio;
@@ -1210,7 +1263,7 @@ def troy_system(base=None):
     """Troy's instructions + today's date + what he's learned about Paul."""
     base = TROY_INSTRUCTIONS if base is None else base
     return with_today(base + troy_memory.for_instructions(st.session_state.get("memory"))
-                      + troy_drive.system_note(drive_state))
+                      + troy_drive.system_note(drive_state) + troy_excel.system_note())
 
 
 def greeting():
@@ -2121,6 +2174,12 @@ for _i, msg in enumerate(_all_msgs):
         st.write(msg["text"])
         if msg.get("how"):
             st.caption("🧠 " + msg["how"])
+        _xl = st.session_state.get("excel_files", {}).get(msg.get("download", ""))
+        if _xl:
+            st.download_button(f"Download {_xl[0]}", _xl[1], file_name=_xl[0],
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               key=f"dl_{msg['download']}", icon=":material/download:",
+                               type="primary")
         if msg["role"] == "assistant" and (_recent or msg.get("pending_voice") or msg.get("autoplay")):
             autoplay = msg.pop("autoplay", False) and auto_speak
             if msg.pop("pending_voice", False):
@@ -2483,6 +2542,7 @@ def file_parts(files):
             items = [{"name": f.name, "mime": mime, "data": data}]
         for item in items:
             if item["mime"] == XLSX_MIME:   # both brains get the workbook as text
+                troy_excel.open_workbook(item["name"], item["data"])   # + an editable copy
                 body, problem = xlsx_to_text(item["name"], item["data"])
                 if problem:
                     return None, problem
@@ -2631,7 +2691,16 @@ def ask_claude(files, text):
     st.session_state.claude_history.append(
         {"role": "user", "content": claude_blocks(files, text)}
     )
-    st.session_state.tool_turn = {"kw": think_kwargs(text, bool(files)), "extra": [],
+    kw = think_kwargs(text, bool(files))
+    about_workbook = any(f["name"].lower().endswith((".xlsx", ".xlsm")) for f in files) or re.search(
+        r"\b(epr|tracker|workbook|excel|spreadsheet|tab|rev|update|fix|reconcil\w*|revision)\b",
+        text or "", re.I)
+    if troy_excel.is_open() and about_workbook and kw["model"] != troy_memory.SMART_MODEL:
+        # Editing a workbook is careful work: always the smart model, thinking first.
+        kw = {"model": troy_memory.SMART_MODEL, "max_tokens": 16_000,
+              "thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}}
+        st.session_state.last_think = (kw["model"], "Worked on your workbook · Sonnet")
+    st.session_state.tool_turn = {"kw": kw, "extra": [],
                                   "files": files, "text": text,
                                   "on_text": st.session_state.get("_live_text")}
     try:
@@ -2646,16 +2715,30 @@ def run_claude_turn():
     """Talk to Claude, running drive tools as he asks for them, until he answers.
     Pauses (returns None) when a tool needs Paul's permission."""
     turn = st.session_state.tool_turn
-    use_tools = drive_on and drive_state == "ready"
-    for _ in range(12):
+    tools = list(troy_drive.TOOLS) if (drive_on and drive_state == "ready") else []
+    editing = troy_excel.is_open()
+    if editing:
+        tools += troy_excel.TOOLS
+    for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
         kw = dict(turn["kw"])
-        if use_tools:
-            kw["tools"] = troy_drive.TOOLS
+        if tools:
+            kw["tools"] = tools
+        msgs = claude_messages() + turn["extra"]
+        if editing and msgs:
+            # Cache everything up to the newest message so the workbook text isn't paid for
+            # again on every step.
+            last = dict(msgs[-1])
+            c = last["content"]
+            c = [{"type": "text", "text": c}] if isinstance(c, str) else [dict(b) for b in c]
+            if c:
+                c[-1]["cache_control"] = {"type": "ephemeral"}
+            last["content"] = c
+            msgs = msgs[:-1] + [last]
         # Speed rev: instructions + memory are cached, and the reply streams onto the screen
         response = claude_stream(on_text=turn.get("on_text"), **kw,
                                  system=[{"type": "text", "text": troy_system(),
                                           "cache_control": {"type": "ephemeral"}}],
-                                 messages=claude_messages() + turn["extra"])
+                                 messages=msgs)
         if getattr(response, "stop_reason", None) != "tool_use":
             answer = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
             st.session_state.claude_history.append(
@@ -2670,7 +2753,7 @@ def run_claude_turn():
         if not settle_tool_calls(turn):
             return None                      # waiting for Allow / Deny
         turn["extra"].append({"role": "user", "content": turn["results"]})
-    raise RuntimeError("Troy took too many steps on the drive for one answer")
+    raise RuntimeError("Troy took too many steps for one answer")
 
 
 def settle_tool_calls(turn):
@@ -2678,6 +2761,10 @@ def settle_tool_calls(turn):
     done = {r["tool_use_id"] for r in turn["results"]}
     for call in turn["calls"]:
         if call["id"] in done:
+            continue
+        if troy_excel.handles(call["name"]):     # edits a copy in memory: no permission needed
+            turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
+                                    "content": troy_excel.run(call["name"], call["input"])})
             continue
         if call["name"] != "drive_save":
             real, why = troy_drive.resolve(troy_drive.tool_target(call["name"], call["input"]))
@@ -2841,6 +2928,11 @@ def finish_reply(answer, ok, files, text):
         # Learn from this turn after the reply is on screen (end of the script).
         st.session_state.learn_queue = [(text, answer)]
     reply = {"role": "assistant", "text": answer, "autoplay": auto_speak}
+    saved = troy_excel.take_saved()
+    if saved:                      # Troy made a new revision: offer it under his reply
+        key = f"xl{len(st.session_state.messages)}"
+        st.session_state.setdefault("excel_files", {})[key] = saved
+        reply["download"] = key
     if ok and st.session_state.get("last_think"):
         reply["how"] = st.session_state.last_think[1]
     if (ok and auto_speak and use_human_voice and api_key

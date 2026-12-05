@@ -20,3 +20,9 @@ venv/
 # Local logs and saved chats (keep private)
 *.log
 chat_history.json
+
+# Excel workbooks (EPR trackers etc.) never go to GitHub
+*.xlsx
+*.xlsm
+*.xls
+~$*
