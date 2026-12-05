@@ -68,5 +68,29 @@ re = openpyxl.load_workbook(io.BytesIO(data))
 check("saved file reopens with edits", name == "Test Tracker Rev 1.xlsx"
       and re["EPR Master Tracker"]["B6"].value == "CCC3" and re["EPR Master Tracker"].freeze_panes == "C5")
 check("original untouched", openpyxl.load_workbook(io.BytesIO(buf.getvalue()))["EPR Master Tracker"]["B6"].value == "BBB2")
+# ---- Folder lock + weekly check (lessons from WE 12/06/2026), made-up data ----
+fw = openpyxl.Workbook()
+fd = fw.active; fd.title = "DJ Summary"
+fd["A2"] = "Rev 0"; fd["A10"] = "December 06, 2026"; fd["E10"] = "—"; fd["A20"] = "EPR Code"
+fm = fw.create_sheet("EPR Master Tracker"); fm["A2"] = "Rev 0"; fm["C5"] = "Job A"
+ff = fw.create_sheet("2026 EPR's FOLDER"); ff["A3"] = "As of 12/01/2026"
+ff["A5"], ff["B5"], ff["C5"], ff["E5"] = 1, "EPR AAA1 Job A Pat 12-01-2026", datetime(2026, 12, 1), "✔"
+ff["A6"], ff["B6"], ff["C6"], ff["E6"] = 2, "EPR BBB2 Job B Pat 12-02-2026", datetime(2026, 12, 2), "✔"
+fc = fw.create_sheet("EPR's Completed"); fc["A2"] = "Rev 0"
+fb = io.BytesIO(); fw.save(fb)
+tx.open_workbook("Test Folder Rev 0.xlsx", fb.getvalue())
+check("Folder date locked", "never changes" in tx.run("excel_write", {"sheet": "2026 EPR's FOLDER",
+      "cells": [{"cell": "C6", "value": "11/23/2026"}]}))
+check("Folder text locked", "never changes" in tx.run("excel_write", {"sheet": "2026 EPR's FOLDER",
+      "cells": [{"cell": "B5", "value": "edited"}]}))
+check("Folder rows can't shift", "Paul's log" in tx.run("excel_remove_row", {"sheet": "2026 EPR's FOLDER",
+      "row": 5, "last_row": 20, "last_col": "J"}))
+check("new Folder row allowed", "Wrote" in tx.run("excel_write", {"sheet": "2026 EPR's FOLDER",
+      "cells": [{"cell": "C7", "value": "12/03/2026"}]}))
+tx.run("excel_write", {"sheet": "2026 EPR's FOLDER", "cells": [{"cell": "C7", "value": ""}]})
+rep = tx.run("excel_epr_check", {})
+check("check finds missing Master row", "OUT OF BALANCE: Master 1 + Completed 0 + Extended 0 = 1 vs Folder 2" in rep)
+check("check finds blank week IDs", "week ending 12/06" in rep and "[1, 2]" in rep)
+
 print(f"\n{ok} passed, {fail} failed")
 raise SystemExit(1 if fail else 0)

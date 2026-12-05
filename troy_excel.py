@@ -153,6 +153,25 @@ def _move_value(ws, src, dst):
         ws[dst].number_format = ws[src].number_format
 
 
+# ---------------------------------------------------------------- Paul's log is locked
+def _is_folder(ws):
+    return "FOLDER" in ws.title.upper()
+
+
+def _locked(ws, ref):
+    """Why Troy may not change this cell, or None. Lesson from WE 12/06/2026: Troy rewrote a
+    Folder Date Received and the wording of two Folder entries. The Folder is Paul's own log
+    of what came in and when; new EPRs may be added on empty rows, existing entries never change."""
+    if not _is_folder(ws):
+        return None
+    col = re.sub(r"\d", "", ref).upper()
+    row = int(re.sub(r"\D", "", ref) or 0)
+    if row >= 5 and col in ("A", "B", "C") and ws[ref].value not in (None, ""):
+        return (f"{ws.title}!{ref} is Paul's own log entry (#, description or Date Received) — "
+                "Troy never changes existing Folder entries. If it looks wrong, ask Paul.")
+    return None
+
+
 # ---------------------------------------------------------------- tools
 def t_info(_):
     b = _book()
@@ -214,7 +233,11 @@ def t_write(a):
             v, fmt = _convert(e.get("value"))
         except ValueError:
             return f"'{e.get('value')}' for {e.get('cell')} isn't a real date. Nothing was changed."
-        prepared.append((str(e["cell"]).upper(), v, fmt))
+        ref = str(e["cell"]).upper()
+        why = _locked(ws, ref)
+        if why:
+            return why + " Nothing was changed."
+        prepared.append((ref, v, fmt))
     _snapshot(f"write {len(prepared)} cell(s) on {ws.title}")
     for ref, v, fmt in prepared:
         _set(ws, ref, v, fmt)
@@ -228,6 +251,8 @@ def t_fill_formula(a):
     if not (isinstance(f, str) and f.startswith("=")):
         return f"{src} has no formula to copy."
     c1, r1, c2, r2 = range_boundaries(a["to_range"].upper())
+    if _is_folder(ws) and c1 <= 3:
+        return "Troy never fills over the Folder's #, description or Date Received columns."
     _snapshot(f"fill {src} into {a['to_range']}")
     n = 0
     for r in range(r1, r2 + 1):
@@ -245,6 +270,8 @@ def t_fill_formula(a):
 
 def _block(a):
     ws = _ws(a["sheet"])
+    if _is_folder(ws):
+        raise ValueError("rows on the Folder are Paul's log — Troy never shifts or removes them")
     c1 = column_index_from_string(a.get("first_col", "A").upper())
     c2 = column_index_from_string(a["last_col"].upper())
     return ws, c1, c2, int(a["row"]), int(a["last_row"])
@@ -291,6 +318,10 @@ def t_copy_row(a):
     cmap = {k.upper(): v.upper() for k, v in (a.get("column_map") or {}).items()}
     if not cmap:
         return "Give a column_map (source column → target column)."
+    for d in cmap.values():
+        why = _locked(dst, f"{d}{tr}")
+        if why:
+            return why + " Nothing was changed."
     _snapshot(f"copy {src.title} row {fr} → {dst.title} row {tr}")
     for s, d in cmap.items():
         v = src[f"{s}{fr}"].value
@@ -365,7 +396,161 @@ def t_save(a):
             "button will appear under your reply. Formulas recalculate when Paul opens it in Excel.")
 
 
-RUN = {"excel_info": t_info, "excel_read": t_read, "excel_find": t_find, "excel_write": t_write,
+def _dj_sheet(wb):
+    for ws in wb.worksheets:
+        if "SUMMARY" in ws.title.upper():
+            return ws
+    return None
+
+
+def _sheet_like(wb, *words):
+    for ws in wb.worksheets:
+        t = ws.title.upper()
+        if all(w in t for w in words):
+            return ws
+    return None
+
+
+def _week_end(label):
+    try:
+        return datetime.strptime(str(label).split("(")[0].strip(), "%B %d, %Y")
+    except ValueError:
+        return None
+
+
+def t_epr_check(_):
+    """Paul's weekly checks, run on the working copy — no Excel needed. Lessons from
+    WE 12/06/2026 are built in (Folder dates vs DJ weekly IDs, layout drift, labels)."""
+    from datetime import timedelta
+    wb = _book()["wb"]
+    F = _sheet_like(wb, "FOLDER")
+    M = _sheet_like(wb, "MASTER")
+    C = _sheet_like(wb, "COMPLETED")
+    D = _dj_sheet(wb)
+    if not all((F, M, C, D)):
+        return "This doesn't look like Paul's EPR tracker (Folder / Master / Completed / DJ Summary tabs)."
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def filled(v):
+        return v not in (None, "") and str(v).strip() != ""
+
+    problems, notes, pauls = [], [], []      # Troy must fix / FYI / Paul's call
+
+    # The Folder must match the file Paul sent (Troy never edits existing entries)
+    try:
+        orig = openpyxl.load_workbook(io.BytesIO(_book()["orig"]))[F.title]
+        for r in range(5, 216):
+            for c in "ABC":
+                a0, a1 = orig[f"{c}{r}"].value, F[f"{c}{r}"].value
+                if filled(a0) and _show(a0) != _show(a1):
+                    problems.append(f"Folder {c}{r} was changed from '{_show(a0)}' to '{_show(a1)}' — "
+                                    "put Paul's entry back")
+    except Exception:
+        pass
+
+    # Balance: Folder = Master + Completed + EXPIRING SOON
+    folder_rows = [r for r in range(5, 216) if filled(F[f"B{r}"].value)]
+    master_rows = [r for r in range(5, 45) if filled(M[f"C{r}"].value)]
+    comp_rows = [r for r in range(5, 150) if filled(C[f"C{r}"].value)]
+    hdr = next((r for r in range(1, D.max_row + 1) if str(D[f"A{r}"].value).strip().upper() == "EPR CODE"), None)
+    es_rows = []
+    if hdr:
+        r = hdr + 1
+        while filled(D[f"A{r}"].value):
+            es_rows.append(r)
+            r += 1
+    total = len(master_rows) + len(comp_rows) + len(es_rows)
+    line = (f"Master {len(master_rows)} + Completed {len(comp_rows)} + Extended {len(es_rows)} = {total} "
+            f"vs Folder {len(folder_rows)}")
+    (notes if total == len(folder_rows) else problems).append(
+        ("BALANCED: " if total == len(folder_rows) else "OUT OF BALANCE: ") + line)
+
+    # Folder status buckets
+    cols = dict(zip("DEFGHI", ["Began", "In Progress", "Completed", "Extended", "Hold", "Cancel"]))
+    counts = {n: 0 for n in cols.values()}
+    for r in folder_rows:
+        flags = [n for c, n in cols.items() if filled(F[f"{c}{r}"].value)]
+        if "Extended" in flags:
+            flags = [f for f in flags if f != "Completed"]          # Completed excludes Extended
+        if len(flags) != 1:
+            problems.append(f"Folder row {r} (#{F[f'A{r}'].value}) has {len(flags) or 'no'} status marks: {flags}")
+        for f in flags:
+            counts[f] += 1
+    notes.append("Folder statuses: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v))
+    if counts["Extended"] != len(es_rows):
+        problems.append(f"Folder Extended {counts['Extended']} ≠ EXPIRING SOON rows {len(es_rows)}")
+
+    # Completions waiting to move (only a filled Excavation End Date counts)
+    for r in master_rows:
+        if filled(M[f"Y{r}"].value):
+            problems.append(f"Master row {r} {M[f'B{r}'].value}: Excavation End Date filled — "
+                            "move to Completed (Date Received order) if the Folder confirms")
+
+    # DJ weekly EPR ID lists must match the Folder's Date Received
+    for r in range(1, D.max_row + 1):
+        we = _week_end(D[f"A{r}"].value)
+        if not we:
+            continue
+        start = we - timedelta(days=6)
+        want = sorted(int(F[f"A{fr}"].value) for fr in folder_rows
+                      if isinstance(F[f"C{fr}"].value, datetime) and start <= F[f"C{fr}"].value <= we
+                      and str(F[f"A{fr}"].value).isdigit())
+        have = sorted(int(n) for n in re.findall(r"#(\d+)", str(D[f"E{r}"].value or "")))
+        if want != have and (want or have) and we >= datetime(2026, 11, 1):
+            problems.append(f"DJ Summary row {r} (week ending {we:%m/%d}): IDs list {have or '—'} "
+                            f"but the Folder's Date Received puts {want or 'nothing'} in that week")
+
+    # Expired / expiring (extension end date wins when there is one)
+    for r in master_rows:
+        end = M[f"V{r}"].value if isinstance(M[f"V{r}"].value, datetime) else M[f"S{r}"].value
+        if isinstance(end, datetime):
+            days = (end - today).days
+            if days < 0:
+                pauls.append(f"Master {M[f'B{r}'].value}: expired {end:%m/%d} ({-days} days) — close out or extend? (don't close it yourself)")
+            elif days <= 14:
+                notes.append(f"Master {M[f'B{r}'].value}: expires {end:%m/%d} ({days} days)")
+    if hdr:
+        for r in es_rows:
+            e = D[f"E{r}"].value
+            if isinstance(e, datetime) and (e - today).days <= 30:
+                notes.append(f"EXPIRING SOON {D[f'A{r}'].value}: {e:%m/%d} ({(e - today).days} days)")
+            elif not isinstance(e, datetime):
+                notes.append(f"EXPIRING SOON {D[f'A{r}'].value}: no extension date ({e})")
+
+    # New Master rows: blanks to ask Paul about
+    for r in master_rows:
+        blank = [h for h, c in (("Dept issuing", "G"), ("Contractor", "I"), ("Expiration", "S"),
+                                ("File path", "AA")) if not filled(M[f"{c}{r}"].value)]
+        if blank:
+            pauls.append(f"Master row {r} {M[f'B{r}'].value}: blank {', '.join(blank)} — ask Paul, don't copy another row")
+
+    # Layout + labels (drift every week)
+    for ws, want in ((F, "C5"), (M, "D5"), (C, "C5"), (D, "A5")):
+        p = ws.sheet_view.pane
+        split = (f"{get_column_letter(int(p.xSplit or 0) + 1)}{int(p.ySplit or 0) + 1}" if p else None)
+        if split != want:
+            problems.append(f"{ws.title}: frozen at {split}, should be {want} (excel_layout)")
+    for ws, last in ((F, folder_rows[-1] if folder_rows else 5), (C, comp_rows[-1] if comp_rows else 5)):
+        ref = ws.auto_filter.ref
+        if ref and range_boundaries(ref)[3] < last:
+            problems.append(f"{ws.title}: filter {ref} stops before the last row {last}")
+    stamp = f"{today:%m/%d/%Y}"
+    if stamp not in str(F["A3"].value):
+        notes.append(f"Folder A3 'As of' isn't today's date ({stamp})")
+    revs = {ws.title: re.findall(r"Rev\s*(\d+)", str(ws["A2"].value)) for ws in (D, M, C)}
+    if len({tuple(v) for v in revs.values()}) > 1:
+        problems.append(f"Rev labels don't match across tabs: {revs}")
+
+    out = ["EPR CHECK — " + ("ALL CLEAR (nothing left for Troy to fix)" if not problems
+                             else f"{len(problems)} problem(s) Troy must fix before saving")]
+    out += ["✗ " + p for p in problems]
+    if pauls:
+        out += ["", "FOR PAUL TO DECIDE (list these in your reply):"] + ["? " + x for x in pauls]
+    out += ["", "FYI:"] + ["• " + n for n in notes]
+    return "\n".join(out)
+
+
+RUN = {"excel_epr_check": t_epr_check, "excel_info": t_info, "excel_read": t_read, "excel_find": t_find, "excel_write": t_write,
        "excel_fill_formula": t_fill_formula, "excel_remove_row": t_remove_row,
        "excel_open_row": t_open_row, "excel_copy_row": t_copy_row, "excel_count": t_count,
        "excel_layout": t_set_format, "excel_undo": t_undo, "excel_changes": t_changes,
@@ -430,6 +615,12 @@ TOOLS = [
     {"name": "excel_layout", "description": "Reset freeze panes and/or print area on a tab.",
      "input_schema": {"type": "object", "properties": {"sheet": _SHEET, "freeze_panes": _S, "print_area": _S},
                       "required": ["sheet"]}},
+    {"name": "excel_epr_check", "description": (
+        "Run Paul's weekly EPR checks on the working copy: balance, Folder status buckets, "
+        "Extended = EXPIRING SOON, completions waiting to move, DJ weekly ID lists vs Folder "
+        "dates, expired/expiring EPRs, blanks on new Master rows, freeze panes, filters and labels. "
+        "Run it FIRST (to see what needs doing) and LAST (before excel_save)."),
+     "input_schema": {"type": "object", "properties": {}}},
     {"name": "excel_undo", "description": "Undo the last edit step.", "input_schema": {"type": "object", "properties": {}}},
     {"name": "excel_changes", "description": "List every change made so far (for the summary to Paul).",
      "input_schema": {"type": "object", "properties": {}}},
@@ -480,6 +671,23 @@ PAUL'S EPR TRACKER RULES (follow exactly; these come from Paul's own decisions):
   An extended EPR still being signed is Extended ONLY, not also In Progress.
 - Do NOT add or restore a "Guide & Change Log" tab — Paul keeps it out on purpose.
 - Keep the current look (fonts, colors, banding). Reset freeze panes and print areas if they drifted.
+
+LESSONS FROM CLAUDE'S REVIEW OF TROY'S WORK (WE 12/06/2026 — do not repeat these):
+- NEVER change an existing Folder entry: not its #, its description text, or its Date Received.
+  The Folder is Paul's log of when HE logged it (Troy wrongly changed HKC12 12/01 → 11/23 to match
+  the Master, cut "Pablo Carrillo 12-01-2026" from one entry and invented "11-20-2026" on another).
+  The tools now refuse it. If the Folder and Master disagree, report it — don't "fix" it.
+- DJ Summary weekly "EPR ID" lists follow the Folder's Date Received (week ends Sunday). List
+  every # received that week, e.g. "#116 HKC12, #117 HKC12-1, #118 CX0345S".
+- A new EPR on the Folder that is missing from the Master gets a Master row (that part Troy got
+  right). Fill only what the Folder or Paul gives you; leave the rest blank and list it as a
+  question. Don't copy another row's department, expiration or file path without saying so.
+- Every pass: Folder A3 "As of" = today; A2 on DJ Summary, Master and Completed = the new Rev;
+  freeze panes Folder C5, Master D5, Completed C5, DJ Summary A5; filters reach the last row.
+- Run excel_epr_check first and last. Save only when it says ALL CLEAR; put every "FOR PAUL TO
+  DECIDE" item in your reply as a question (expired EPRs, blanks on new rows are his call).
+- When Paul sends a revision corrected by Claude, compare it with yours and learn from the
+  differences — Claude's corrections are added to these rules.
 """
 
 
