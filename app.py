@@ -2907,6 +2907,13 @@ def send_to_troy(user_text, files, text, audio=None):
             if answer is None:          # waiting for Paul's OK on the drive
                 save_current()
                 return
+        elif troy_excel.is_open() and any(
+                f["name"].lower().endswith((".xlsx", ".xlsm")) for f in files):
+            # Gemini has no Excel tools: say so plainly instead of "I can't save files".
+            answer = ("I can read this workbook, but editing it and handing back the next "
+                      "revision needs my Claude brain, and this device doesn't have the Claude "
+                      "key. Add it in Settings (or ANTHROPIC_API_KEY in Troy's Streamlit "
+                      "Secrets), then send the file again.")
         else:
             message = gemini_parts(files) + ([audio] if audio else []) + [text]
             response = st.session_state.chat.send_message(
