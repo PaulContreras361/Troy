@@ -128,3 +128,5 @@ TROY_MEMORY_REPO = "PaulContreras361/troy-memory"
 ## Troy's drive (troy_drive.py) — laptop Troy only
 
 Paul's external drive (**D:**) is free storage for the laptop Troy. Troy keeps his own things in `D:\Troy` without asking: `History\problems.jsonl` (every problem, kept for good), `Chats\` (a copy of every chat), `Memory\` (daily memory backups) and `Files\` (files he makes — never overwritten). Anywhere else on D: he can list, find and read files, but he asks first — **Allow once / Allow this folder / Deny** — and he never writes, moves or deletes outside `D:\Troy` or touches other drives. Unplugged: he says so and keeps working. The phone/cloud Troy can't reach the drive and says to use the laptop. Different letter? Add `TROY_DRIVE = "F:"` to Secrets.
+
+<!-- deploy 2026-12-05T17:52Z -->
