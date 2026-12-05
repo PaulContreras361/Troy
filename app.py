@@ -248,9 +248,20 @@ SPEAKER_JS = """
     // whichever voice he's using (human voice or phone voice).
     const mic = t.closest('[data-testid="stChatInputMicButton"]');
     const send = t.closest('[data-testid="stChatInputSubmitButton"]');
-    if ((mic || send) && window.troyAudio) window.troyAudio.stop();
+    if ((mic || send) && window.troyAudio) window.troyAudio.floor();
+    if (send && window.troyTalk && window.troyTalk.end) window.troyTalk.end();
     if (mic) session("play-and-record");
   }, { capture: true }));
+  // Pressing Enter to send (laptop) never touches the send button, so it has to
+  // stop Troy too — otherwise the old reply keeps talking over the new one.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    const t = e.target;
+    if (!t || !t.closest || !t.closest('[data-testid="stChatInput"]')) return;
+    if (!(t.value || "").trim()) return;
+    if (window.troyAudio) window.troyAudio.floor();
+    if (window.troyTalk && window.troyTalk.end) window.troyTalk.end();
+  }, { capture: true });
   window.troySession = session;
   const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
   const A = window.troyAudio = { el: new Audio(), unlocked: false, url: null };
@@ -369,17 +380,21 @@ SPEAKER_JS = """
   //    with a built-in voice instead of going silent.
   A.pending = null;
   const active = () => !navigator.userActivation || navigator.userActivation.hasBeenActive;
+  A.hold = (job) => { A.pending = job; A.pendingAt = Date.now(); };
   const sayPending = () => {
     const job = A.pending;
     A.pending = null;
-    if (job) job();
+    // Only a reply that was JUST blocked gets said late; an old one never
+    // pops up later on top of a newer conversation.
+    if (job && Date.now() - (A.pendingAt || 0) < 15000) job();
   };
   ["pointerdown", "click", "keydown", "touchend"].forEach(e =>
     document.addEventListener(e, (ev) => {
       const t = ev.target;
       // Mic or send = Paul wants the floor: drop what was waiting, don't talk over him.
+      // Typing in the message box doesn't count either.
       if (t && t.closest && t.closest('[data-testid="stChatInputMicButton"],'
-          + '[data-testid="stChatInputSubmitButton"]')) { A.pending = null; return; }
+          + '[data-testid="stChatInputSubmitButton"],[data-testid="stChatInput"]')) { A.pending = null; return; }
       setTimeout(sayPending, 0);
     }, { capture: true }));
   A.kick = () => {
@@ -397,7 +412,7 @@ SPEAKER_JS = """
   };
   A.sayAll = (utterances) => {
     if (!window.speechSynthesis || !utterances.length) return;
-    if (!active()) { A.pending = () => A.sayAll(utterances); return; }
+    if (!active()) { A.hold(() => A.sayAll(utterances)); return; }
     // Safety net: the phone voice never talks over the human voice.
     try { A.el.pause(); } catch (e) {}
     try { if (A.eq) A.eq.el.pause(); } catch (e) {}
@@ -415,7 +430,7 @@ SPEAKER_JS = """
         if (why === "interrupted" || why === "canceled") return;
         if (why === "not-allowed") {       // blocked: say it from here on the next click
           const rest = utterances.slice(i - 1);
-          A.pending = () => A.sayAll(rest);
+          A.hold(() => A.sayAll(rest));
           return;
         }
         // Voice failed (often an online voice): switch to a built-in voice once.
@@ -467,7 +482,37 @@ SPEAKER_JS = """
     try { A.el.pause(); } catch (e) {}
     try { if (A.eq) A.eq.el.pause(); } catch (e) {}
     if (window.speechSynthesis) window.speechSynthesis.cancel();
+    // The players under each reply are separate: pause those too, so two
+    // voices can never play at once.
+    document.querySelectorAll("audio, video").forEach(m => { try { m.pause(); } catch (e) {} });
   };
+  // Paul takes the floor: stop talking AND drop anything waiting to be said.
+  A.floor = () => { A.pending = null; A.stop(); };
+  A.speaking = () => {
+    const playing = m => m && !m.paused && !m.ended && m.currentTime > 0;
+    return playing(A.el) || (A.eq && playing(A.eq.el)) ||
+      [...document.querySelectorAll("audio")].some(playing) ||
+      !!(window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending));
+  };
+  // A Stop button like Claude's: shows only while Troy is talking.
+  const stopBtn = document.createElement("button");
+  stopBtn.type = "button";
+  stopBtn.className = "troy-stop";
+  stopBtn.setAttribute("aria-label", "Stop Troy talking");
+  stopBtn.innerHTML = '<span class="troy-stop-sq"></span>Stop';
+  stopBtn.addEventListener("click", (e) => { e.stopPropagation(); A.floor(); stopBtn.hidden = true; });
+  stopBtn.hidden = true;
+  const css = document.createElement("style");
+  css.textContent = ".troy-stop{position:fixed;left:50%;transform:translateX(-50%);" +
+    "bottom:calc(9.5rem + var(--troy-lift,0px));z-index:1000;display:inline-flex;align-items:center;" +
+    "gap:.5rem;padding:.55rem 1.1rem;border-radius:999px;border:1px solid rgba(128,128,128,.5);" +
+    "background:#2a2a28;color:#f2f2f0;font:600 .95rem system-ui,sans-serif;cursor:pointer;" +
+    "box-shadow:0 4px 14px rgba(0,0,0,.35)}.troy-stop[hidden]{display:none}" +
+    ".troy-stop-sq{width:.7rem;height:.7rem;border-radius:2px;background:currentColor}";
+  document.head.appendChild(css);
+  const addStop = () => { if (document.body && !stopBtn.isConnected) document.body.appendChild(stopBtn); };
+  addStop();
+  setInterval(() => { addStop(); stopBtn.hidden = !A.speaking(); }, 300);
   A.play = (b64) => {
     A.stop();
     if (window.troySession) window.troySession("playback");
@@ -486,7 +531,7 @@ SPEAKER_JS = """
     el.playbackRate = c.rate;
     const p = el.play();
     if (p && p.catch) p.catch((e) => {
-      if (e && e.name === "NotAllowedError") A.pending = () => { el.play().catch(() => {}); };
+      if (e && e.name === "NotAllowedError") A.hold(() => { el.play().catch(() => {}); });
     });
     return p;
   };
@@ -670,6 +715,13 @@ export default function(component) {
   }
   T.show = show;
   show(T.state);
+  // Paul typed and sent a message: hands-free mode ends, so the two
+  // conversations never talk over each other. Tap Talk to start it again.
+  T.end = () => {
+    if (!T.on) return;
+    T.on = false; stopMic(); show("off");
+    session("playback");
+  };
 
   const session = (t) => { if (window.troySession) window.troySession(t); };
   const audio = () => window.troyAudio;
