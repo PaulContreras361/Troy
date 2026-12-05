@@ -23,6 +23,7 @@ import troy_study
 import troy_doctor   # checkup, error log, double-check, self-repair
 import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
 import troy_drive    # Paul's external drive (D:) on the laptop
+import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -1210,7 +1211,7 @@ def troy_system(base=None):
     """Troy's instructions + today's date + what he's learned about Paul."""
     base = TROY_INSTRUCTIONS if base is None else base
     return with_today(base + troy_memory.for_instructions(st.session_state.get("memory"))
-                      + troy_drive.system_note(drive_state))
+                      + troy_drive.system_note(drive_state) + troy_excel.system_note())
 
 
 def greeting():
@@ -2121,6 +2122,12 @@ for _i, msg in enumerate(_all_msgs):
         st.write(msg["text"])
         if msg.get("how"):
             st.caption("🧠 " + msg["how"])
+        _xl = st.session_state.get("excel_files", {}).get(msg.get("download", ""))
+        if _xl:
+            st.download_button(f"Download {_xl[0]}", _xl[1], file_name=_xl[0],
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               key=f"dl_{msg['download']}", icon=":material/download:",
+                               type="primary")
         if msg["role"] == "assistant" and (_recent or msg.get("pending_voice") or msg.get("autoplay")):
             autoplay = msg.pop("autoplay", False) and auto_speak
             if msg.pop("pending_voice", False):
@@ -2483,6 +2490,7 @@ def file_parts(files):
             items = [{"name": f.name, "mime": mime, "data": data}]
         for item in items:
             if item["mime"] == XLSX_MIME:   # both brains get the workbook as text
+                troy_excel.open_workbook(item["name"], item["data"])   # + an editable copy
                 body, problem = xlsx_to_text(item["name"], item["data"])
                 if problem:
                     return None, problem
@@ -2631,7 +2639,16 @@ def ask_claude(files, text):
     st.session_state.claude_history.append(
         {"role": "user", "content": claude_blocks(files, text)}
     )
-    st.session_state.tool_turn = {"kw": think_kwargs(text, bool(files)), "extra": [],
+    kw = think_kwargs(text, bool(files))
+    about_workbook = any(f["name"].lower().endswith((".xlsx", ".xlsm")) for f in files) or re.search(
+        r"\b(epr|tracker|workbook|excel|spreadsheet|tab|rev|update|fix|reconcil\w*|revision)\b",
+        text or "", re.I)
+    if troy_excel.is_open() and about_workbook and kw["model"] != troy_memory.SMART_MODEL:
+        # Editing a workbook is careful work: always the smart model, thinking first.
+        kw = {"model": troy_memory.SMART_MODEL, "max_tokens": 16_000,
+              "thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}}
+        st.session_state.last_think = (kw["model"], "Worked on your workbook · Sonnet")
+    st.session_state.tool_turn = {"kw": kw, "extra": [],
                                   "files": files, "text": text,
                                   "on_text": st.session_state.get("_live_text")}
     try:
@@ -2646,16 +2663,30 @@ def run_claude_turn():
     """Talk to Claude, running drive tools as he asks for them, until he answers.
     Pauses (returns None) when a tool needs Paul's permission."""
     turn = st.session_state.tool_turn
-    use_tools = drive_on and drive_state == "ready"
-    for _ in range(12):
+    tools = list(troy_drive.TOOLS) if (drive_on and drive_state == "ready") else []
+    editing = troy_excel.is_open()
+    if editing:
+        tools += troy_excel.TOOLS
+    for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
         kw = dict(turn["kw"])
-        if use_tools:
-            kw["tools"] = troy_drive.TOOLS
+        if tools:
+            kw["tools"] = tools
+        msgs = claude_messages() + turn["extra"]
+        if editing and msgs:
+            # Cache everything up to the newest message so the workbook text isn't paid for
+            # again on every step.
+            last = dict(msgs[-1])
+            c = last["content"]
+            c = [{"type": "text", "text": c}] if isinstance(c, str) else [dict(b) for b in c]
+            if c:
+                c[-1]["cache_control"] = {"type": "ephemeral"}
+            last["content"] = c
+            msgs = msgs[:-1] + [last]
         # Speed rev: instructions + memory are cached, and the reply streams onto the screen
         response = claude_stream(on_text=turn.get("on_text"), **kw,
                                  system=[{"type": "text", "text": troy_system(),
                                           "cache_control": {"type": "ephemeral"}}],
-                                 messages=claude_messages() + turn["extra"])
+                                 messages=msgs)
         if getattr(response, "stop_reason", None) != "tool_use":
             answer = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
             st.session_state.claude_history.append(
@@ -2670,7 +2701,7 @@ def run_claude_turn():
         if not settle_tool_calls(turn):
             return None                      # waiting for Allow / Deny
         turn["extra"].append({"role": "user", "content": turn["results"]})
-    raise RuntimeError("Troy took too many steps on the drive for one answer")
+    raise RuntimeError("Troy took too many steps for one answer")
 
 
 def settle_tool_calls(turn):
@@ -2678,6 +2709,10 @@ def settle_tool_calls(turn):
     done = {r["tool_use_id"] for r in turn["results"]}
     for call in turn["calls"]:
         if call["id"] in done:
+            continue
+        if troy_excel.handles(call["name"]):     # edits a copy in memory: no permission needed
+            turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
+                                    "content": troy_excel.run(call["name"], call["input"])})
             continue
         if call["name"] != "drive_save":
             real, why = troy_drive.resolve(troy_drive.tool_target(call["name"], call["input"]))
@@ -2841,6 +2876,11 @@ def finish_reply(answer, ok, files, text):
         # Learn from this turn after the reply is on screen (end of the script).
         st.session_state.learn_queue = [(text, answer)]
     reply = {"role": "assistant", "text": answer, "autoplay": auto_speak}
+    saved = troy_excel.take_saved()
+    if saved:                      # Troy made a new revision: offer it under his reply
+        key = f"xl{len(st.session_state.messages)}"
+        st.session_state.setdefault("excel_files", {})[key] = saved
+        reply["download"] = key
     if ok and st.session_state.get("last_think"):
         reply["how"] = st.session_state.last_think[1]
     if (ok and auto_speak and use_human_voice and api_key
