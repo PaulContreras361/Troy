@@ -24,6 +24,7 @@ import troy_study
 import troy_doctor   # checkup, error log, double-check, self-repair
 import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
 import troy_knowledge   # background packs on Paul's projects (kept private)
+import troy_gif   # Troy makes animated GIFs
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 
@@ -58,6 +59,7 @@ FILE_TYPES = {
     "jpg": "image/jpeg",
     "jpeg": "image/jpeg",
     "webp": "image/webp",
+    "gif": "image/gif",         # Troy can also edit GIFs Paul sends
     "txt": "text/plain",
     "md": "text/plain",
     "csv": "text/csv",
@@ -1276,7 +1278,8 @@ def troy_system(base=None):
     return with_today(base + troy_memory.for_instructions(st.session_state.get("memory"))
                       + troy_knowledge.system_note(st.session_state.get("knowledge") or [],
                                                    recent_paul_text())
-                      + troy_drive.system_note(drive_state) + troy_excel.system_note())
+                      + troy_drive.system_note(drive_state) + troy_excel.system_note()
+                      + troy_gif.SYSTEM_NOTE)
 
 
 def recent_paul_text(n=3):
@@ -2251,6 +2254,10 @@ for _i, msg in enumerate(_all_msgs):
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key=f"dl_{msg['download']}", icon=":material/download:",
                                type="primary")
+        for _gi, (_gname, _gdata) in enumerate(st.session_state.get("gif_files", {}).get(msg.get("gifs", ""), [])):
+            st.image(_gdata, caption=_gname)
+            st.download_button(f"Download {_gname}", _gdata, file_name=_gname, mime="image/gif",
+                               key=f"dlg_{msg['gifs']}_{_gi}", icon=":material/download:")
         if msg["role"] == "assistant" and (_recent or msg.get("pending_voice") or msg.get("autoplay")):
             autoplay = msg.pop("autoplay", False) and auto_speak
             if msg.pop("pending_voice", False):
@@ -2630,6 +2637,8 @@ def file_parts(files):
                 if problem:
                     return None, problem
                 item["data"], item["mime"] = body, "image/jpeg"
+            if item["mime"].startswith("image/"):   # full-size original (all GIF frames) for make_gif
+                troy_gif.remember_uploads([dict(item)])
             try:
                 item["data"], item["mime"] = shrink_photo(item["data"], item["mime"])
             except Exception:
@@ -2794,6 +2803,7 @@ def run_claude_turn():
     editing = troy_excel.is_open()
     if editing:
         tools += troy_excel.TOOLS
+    tools += troy_gif.TOOLS          # Troy can always make GIFs
     for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
         kw = dict(turn["kw"])
         if tools:
@@ -2853,6 +2863,10 @@ def settle_tool_calls(turn):
     done = {r["tool_use_id"] for r in turn["results"]}
     for call in turn["calls"]:
         if call["id"] in done:
+            continue
+        if troy_gif.handles(call["name"]):       # draws a GIF in memory: no permission needed
+            turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
+                                    "content": troy_gif.run(call["name"], call["input"])})
             continue
         if troy_excel.handles(call["name"]):     # edits a copy in memory: no permission needed
             turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
@@ -3032,6 +3046,11 @@ def finish_reply(answer, ok, files, text):
         key = f"xl{len(st.session_state.messages)}"
         st.session_state.setdefault("excel_files", {})[key] = saved
         reply["download"] = key
+    gifs = troy_gif.take_made()
+    if gifs:                       # Troy made GIF(s): show them under his reply
+        key = f"gif{len(st.session_state.messages)}"
+        st.session_state.setdefault("gif_files", {})[key] = gifs
+        reply["gifs"] = key
     if ok and st.session_state.get("last_think"):
         reply["how"] = st.session_state.last_think[1]
     if (ok and auto_speak and use_human_voice and api_key
