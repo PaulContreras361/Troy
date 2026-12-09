@@ -244,7 +244,7 @@ FAST_MODEL = "claude-haiku-5-5"
 SMART_MODEL = "claude-sonnet-5-5"
 _REAL_WORK = re.compile(   # Speed rev: only real work gets Sonnet + thinking; everyday questions stay quick
     r"\b(plan|compare|calculat|math|formula|code|script|python|html|bug|build|design|analy[sz]|"
-    r"step[- ]by[- ]step|epr|excel|spreadsheet|tracker|permit|procedure|coordinate|survey|"
+    r"step[- ]by[- ]step|app|apps|program|page|website|calculator|epr|excel|spreadsheet|tracker|permit|procedure|coordinate|survey|"
     r"estimate|pros and cons|figure out|troubleshoot|repair|drawing|point table|dxf)\b",
     re.I)
 

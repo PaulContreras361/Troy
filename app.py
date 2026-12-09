@@ -25,6 +25,7 @@ import troy_doctor   # checkup, error log, double-check, self-repair
 import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
 import troy_knowledge   # background packs on Paul's projects (kept private)
 import troy_gif   # Troy makes animated GIFs
+import troy_files   # Troy makes HTML pages, small apps and scripts
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 
@@ -1279,7 +1280,7 @@ def troy_system(base=None):
                       + troy_knowledge.system_note(st.session_state.get("knowledge") or [],
                                                    recent_paul_text())
                       + troy_drive.system_note(drive_state) + troy_excel.system_note()
-                      + troy_gif.SYSTEM_NOTE)
+                      + troy_gif.SYSTEM_NOTE + troy_files.SYSTEM_NOTE)
 
 
 def recent_paul_text(n=3):
@@ -2254,6 +2255,16 @@ for _i, msg in enumerate(_all_msgs):
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key=f"dl_{msg['download']}", icon=":material/download:",
                                type="primary")
+        for _fi, (_fname, _fdata, _fmime) in enumerate(
+                st.session_state.get("made_files", {}).get(msg.get("made", ""), [])):
+            st.download_button(f"Download {_fname}", _fdata, file_name=_fname, mime=_fmime,
+                               key=f"dlf_{msg['made']}_{_fi}", icon=":material/download:",
+                               type="primary")
+            if _fname.lower().endswith((".html", ".htm", ".svg")):
+                with st.expander(f"Try {_fname} here", icon=":material/play_arrow:"):
+                    # data: URL = sealed-off sandbox, so the app can't reach Troy's saved keys
+                    st.iframe(f"data:{_fmime};charset=utf-8;base64,"
+                              + base64.b64encode(_fdata).decode("ascii"), height=620)
         for _gi, (_gname, _gdata) in enumerate(st.session_state.get("gif_files", {}).get(msg.get("gifs", ""), [])):
             st.image(_gdata, caption=_gname)
             st.download_button(f"Download {_gname}", _gdata, file_name=_gname, mime="image/gif",
@@ -2626,6 +2637,7 @@ def file_parts(files):
                     return None, problem
                 item["data"], item["mime"] = body, "text/plain"
             elif item["mime"] == CODE_MIME:
+                troy_files.remember(item["name"], item["data"])   # full original, for edit_file
                 item["data"], item["mime"] = code_to_text(item["name"], item["data"]), "text/plain"
             elif item["mime"] == DOCX_MIME:
                 body, problem = docx_to_text(item["name"], item["data"])
@@ -2765,6 +2777,10 @@ def think_kwargs(text, has_files, max_tokens=CLAUDE_MAX_REPLY_TOKENS):
     return kw
 
 
+BUILD_WORDS = re.compile(r"\b(app|apps|html|program|page|website|calculator|tool|script|code|"
+                         r"build|make|rev|revision|edit|fix)\b", re.I)
+
+
 def ask_claude(files, text):
     """Ask Claude. Returns the answer, or None when Troy is waiting for Paul's OK
     to look somewhere on the drive (the Allow / Deny card)."""
@@ -2772,6 +2788,8 @@ def ask_claude(files, text):
         {"role": "user", "content": claude_blocks(files, text)}
     )
     kw = think_kwargs(text, bool(files))
+    if BUILD_WORDS.search(text or ""):   # a whole app goes in one tool call: give it room
+        kw["max_tokens"] = max(kw["max_tokens"], 32_000)
     about_workbook = any(f["name"].lower().endswith((".xlsx", ".xlsm")) for f in files) or re.search(
         r"\b(epr|tracker|workbook|excel|spreadsheet|tab|rev|update|fix|reconcil\w*|revision)\b",
         text or "", re.I)
@@ -2804,6 +2822,7 @@ def run_claude_turn():
     if editing:
         tools += troy_excel.TOOLS
     tools += troy_gif.TOOLS          # Troy can always make GIFs
+    tools += troy_files.TOOLS        # ...and HTML pages, small apps, scripts
     for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
         kw = dict(turn["kw"])
         if tools:
@@ -2863,6 +2882,10 @@ def settle_tool_calls(turn):
     done = {r["tool_use_id"] for r in turn["results"]}
     for call in turn["calls"]:
         if call["id"] in done:
+            continue
+        if troy_files.handles(call["name"]):     # writes a file in memory: no permission needed
+            turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
+                                    "content": troy_files.run(call["name"], call["input"])})
             continue
         if troy_gif.handles(call["name"]):       # draws a GIF in memory: no permission needed
             turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
@@ -3046,6 +3069,11 @@ def finish_reply(answer, ok, files, text):
         key = f"xl{len(st.session_state.messages)}"
         st.session_state.setdefault("excel_files", {})[key] = saved
         reply["download"] = key
+    made = troy_files.take_made()
+    if made:                       # Troy built file(s)/app(s): offer them under his reply
+        key = f"mf{len(st.session_state.messages)}"
+        st.session_state.setdefault("made_files", {})[key] = made
+        reply["made"] = key
     gifs = troy_gif.take_made()
     if gifs:                       # Troy made GIF(s): show them under his reply
         key = f"gif{len(st.session_state.messages)}"
