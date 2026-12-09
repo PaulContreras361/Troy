@@ -26,3 +26,6 @@ chat_history.json
 *.xlsm
 *.xls
 ~$*
+
+# Troy's knowledge packs (plant/project details) stay off GitHub
+troy_knowledge/
