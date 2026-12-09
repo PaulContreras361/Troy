@@ -26,6 +26,7 @@ import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
 import troy_knowledge   # background packs on Paul's projects (kept private)
 import troy_gif   # Troy makes animated GIFs
 import troy_files   # Troy makes HTML pages, small apps and scripts
+import troy_backup   # backup brains: Gemini, then OpenAI, when Claude can't answer
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 
@@ -1411,6 +1412,11 @@ try:
     claude_key = st.secrets["ANTHROPIC_API_KEY"]
 except Exception:
     claude_key = os.environ.get("ANTHROPIC_API_KEY", "")
+openai_key = ""   # optional third brain (backup only)
+try:
+    openai_key = st.secrets["OPENAI_API_KEY"]
+except Exception:
+    openai_key = os.environ.get("OPENAI_API_KEY", "")
 
 # ---- Chat state ----
 for name, start in (
@@ -1705,6 +1711,9 @@ with st.sidebar:
         if not api_key and phone_keys.get("gemini"):
             api_key = phone_keys["gemini"]
             from_phone.append("Gemini")
+        if not openai_key and phone_keys.get("openai"):
+            openai_key = phone_keys["openai"]
+            from_phone.append("OpenAI")
         typed = {}
         if not claude_key:
             typed["claude"] = st.text_input("Paste your Claude API key:", type="password",
@@ -1714,17 +1723,23 @@ with st.sidebar:
             typed["gemini"] = st.text_input("Paste your free Gemini key (voice):",
                                             type="password", key="type_gemini_key").strip()
             api_key = typed["gemini"]
-        if typed:
+        if not openai_key:
+            typed["openai"] = st.text_input("OpenAI key (optional backup brain):", type="password",
+                                            key="type_openai_key").strip()
+            openai_key = typed["openai"]
+        if any(typed.values()):
             remember = st.checkbox("Remember keys on this device", value=False, key="remember_keys",
                                    help="Saved in this browser only, so you don't "
                                    "have to paste them again.")
             good = {k: v for k, v in typed.items() if v}
             bad = [k for k, v in good.items()
                    if (k == "claude" and not v.startswith("sk-ant-"))
-                   or (k == "gemini" and not v.startswith("AIza"))]
+                   or (k == "gemini" and not v.startswith("AIza"))
+                   or (k == "openai" and (not v.startswith("sk-") or v.startswith("sk-ant-")))]
             if bad:
                 st.warning("That doesn't look like a " + " / ".join(
                     "Claude key (starts with sk-ant-)" if k == "claude" else
+                    "OpenAI key (starts with sk-)" if k == "openai" else
                     "Gemini key (starts with AIza)" for k in bad) + ".")
             elif remember and good and st.session_state.store_loaded:
                 st.session_state.saved_keys = {**phone_keys, **good}
@@ -1756,6 +1771,10 @@ with st.sidebar:
             st.caption("AI brain: Gemini free tier (20 messages a day)")
         else:
             st.caption("AI brain: waiting for a key")
+        _backups = [n for n, on in (("Gemini", api_key), ("OpenAI", openai_key)) if on]
+        if brain == "claude":
+            st.caption("Backup brains: " + (" → ".join(_backups) if _backups else
+                                            "none (add a Gemini or OpenAI key)"))
         st.caption("Human voice: " + ("Gemini (free)" if api_key else "needs Gemini key"))
         double_check_on = st.toggle(
             "Double-check answers about files", value=True, key="double_check",
@@ -3002,6 +3021,37 @@ def _plain_file_label(files):
     return "".join(f"\n\n📎 {f.name}" for f in files)
 
 
+def backup_brains(skip_gemini=False):
+    """The brains that take over when the main one can't answer, in order."""
+    out = []
+    if api_key and "client" in st.session_state and not skip_gemini:
+        out.append(("Gemini", lambda s, m, f, t: troy_backup.ask_gemini(
+            st.session_state.client, genai, s, m, f, t)))
+    if openai_key:
+        out.append(("OpenAI", lambda s, m, f, t: troy_backup.ask_openai(
+            openai_key, s, m, f, t, secret("OPENAI_MODEL") or None)))
+    return out
+
+
+def answer_by_backup(e, files, text, skip_gemini=False):
+    """Main brain failed: log it and let the next brain answer (or raise if none can)."""
+    brains = backup_brains(skip_gemini)
+    reason = troy_backup.why(e) if brain == "claude" else "Gemini couldn't answer"
+    if not brains or (brain == "claude" and not troy_backup.should_fall_back(e)):
+        raise e
+    troy_doctor.log_error(f"{reason} — switching to a backup brain", e)
+    answer, failed = troy_backup.answer_with_backups(
+        reason, brains, troy_system(), st.session_state.messages[:-1], files, text)
+    for f in failed:
+        troy_doctor.log_error("backup brain failed", RuntimeError(f))
+    st.session_state.backup_used = True
+    if brain == "claude":   # keep Claude's own history in step for when he's back
+        st.session_state.claude_history += [
+            {"role": "user", "content": claude_blocks(files, text)},
+            {"role": "assistant", "content": answer}]
+    return answer
+
+
 def send_to_troy(user_text, files, text, audio=None):
     """Send Paul's message to Troy's brain and add the reply to the chat."""
     for f in files:
@@ -3021,7 +3071,12 @@ def send_to_troy(user_text, files, text, audio=None):
                 _live = st.empty()
                 _live.caption("🧠 Thinking it through…" if _think else "Answering…")
                 st.session_state["_live_text"] = lambda t: _live.markdown(t + " ▌")
-                answer = ask_claude(files, text)
+                try:
+                    answer = ask_claude(files, text)
+                except Exception as _e:
+                    st.session_state.pop("_live_text", None)
+                    _live.caption("Claude didn't answer — asking a backup brain…")
+                    answer = answer_by_backup(_e, files, text)
                 st.session_state.pop("_live_text", None)
             if answer is None:          # waiting for Paul's OK on the drive
                 save_current()
@@ -3035,10 +3090,13 @@ def send_to_troy(user_text, files, text, audio=None):
                       "Secrets), then send the file again.")
         else:
             message = gemini_parts(files) + ([audio] if audio else []) + [text]
-            response = st.session_state.chat.send_message(
-                message if len(message) > 1 else text
-            )
-            answer = response.text
+            try:
+                response = st.session_state.chat.send_message(
+                    message if len(message) > 1 else text
+                )
+                answer = response.text
+            except Exception as _e:      # Gemini out for the day: OpenAI if there's a key
+                answer = answer_by_backup(_e, files, text, skip_gemini=True)
         if not isinstance(answer, str) or not answer.strip():
             answer = "I couldn't generate a text reply. Please try asking again."
         ok = True
@@ -3050,8 +3108,12 @@ def send_to_troy(user_text, files, text, audio=None):
 
 def finish_reply(answer, ok, files, text):
     """Double-check, learn, and put Troy's reply on screen."""
+    if st.session_state.pop("backup_used", False):
+        ok_main = False      # a backup answered: no Claude double-check or learning this time
+    else:
+        ok_main = ok
     # QA/QC: answers about files get checked against the file before Paul sees them.
-    if ok and files and brain == "claude" and double_check_on:
+    if ok_main and files and brain == "claude" and double_check_on:
         with st.spinner("Troy is double-checking against your file..."):
             checked, footer = troy_doctor.double_check(
                 st.session_state.claude,
@@ -3060,7 +3122,7 @@ def finish_reply(answer, ok, files, text):
         if checked != answer and st.session_state.claude_history:
             st.session_state.claude_history[-1]["content"] = checked   # Troy remembers the fixed one
         answer = checked + (("\n\n" + footer) if footer else "")
-    if ok and brain == "claude" and learn_on:
+    if ok_main and brain == "claude" and learn_on:
         # Learn from this turn after the reply is on screen (end of the script).
         st.session_state.learn_queue = [(text, answer)]
     reply = {"role": "assistant", "text": answer, "autoplay": auto_speak}
