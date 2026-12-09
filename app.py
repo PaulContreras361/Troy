@@ -23,6 +23,7 @@ from PIL import Image
 import troy_study
 import troy_doctor   # checkup, error log, double-check, self-repair
 import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
+import troy_knowledge   # background packs on Paul's projects (kept private)
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 
@@ -1273,7 +1274,15 @@ def troy_system(base=None):
     """Troy's instructions + today's date + what he's learned about Paul."""
     base = TROY_INSTRUCTIONS if base is None else base
     return with_today(base + troy_memory.for_instructions(st.session_state.get("memory"))
+                      + troy_knowledge.system_note(st.session_state.get("knowledge") or [],
+                                                   recent_paul_text())
                       + troy_drive.system_note(drive_state) + troy_excel.system_note())
+
+
+def recent_paul_text(n=3):
+    """Paul's last few messages — used to pick which knowledge packs Troy reads."""
+    msgs = [m.get("text", "") for m in st.session_state.get("messages", []) if m.get("role") == "user"]
+    return " ".join(msgs[-n:])
 
 
 def greeting():
@@ -1483,6 +1492,25 @@ if "mem_sync_obj" not in st.session_state:
         except Exception as e:
             st.session_state.mem_sync_err = str(e)[:200]
             troy_doctor.log_error("loading Troy's synced memory", e)
+
+
+# ---- Troy's knowledge packs (private repo knowledge/ folder + laptop troy_knowledge/) ----
+def knowledge_sync():
+    return st.session_state.mem_sync_obj if st.session_state.get("mem_sync_ok") else None
+
+
+def reload_knowledge():
+    try:
+        st.session_state.knowledge = troy_knowledge.load_all(knowledge_sync())
+        st.session_state.knowledge_err = ""
+    except Exception as e:
+        st.session_state.knowledge = troy_knowledge.load_local()
+        st.session_state.knowledge_err = str(e)[:200]
+        troy_doctor.log_error("loading Troy's knowledge packs", e)
+
+
+if "knowledge" not in st.session_state:
+    reload_knowledge()
 
 
 # ---- Paul's external drive (laptop Troy only) ----
@@ -1792,6 +1820,39 @@ with st.sidebar:
                 if fn.button("Cancel", key="forget_all_no", width="stretch"):
                     st.session_state.confirm_forget_all = False
                     st.rerun()
+
+    # ---- Troy's knowledge packs (background on Paul's projects) ----
+    _packs = st.session_state.get("knowledge") or []
+    with st.expander(f"Troy's knowledge ({len(_packs)})", key="knowledge_panel",
+                     icon=":material/menu_book:"):
+        st.caption("Background files on your projects. Troy reads a pack when you talk about it. "
+                   + ("Kept in your private memory repo (phone + laptop)." if knowledge_sync()
+                      else "Kept on this computer only (set up TROY_MEMORY_REPO to share)."))
+        if st.session_state.get("knowledge_err"):
+            st.caption("⚠️ " + st.session_state.knowledge_err)
+        for _i, p in enumerate(_packs):
+            c1, c2 = st.columns([7, 1], vertical_alignment="center")
+            c1.markdown(f"**{p['title']}** · {len(p['text']):,} chars · {p.get('where', '')}")
+            if c2.button("", key=f"kn_del_{_i}", icon=":material/close:", type="tertiary",
+                         help="Remove this pack"):
+                try:
+                    troy_knowledge.remove(p, knowledge_sync())
+                except Exception as e:
+                    troy_doctor.log_error("removing a knowledge pack", e)
+                reload_knowledge()
+                st.rerun()
+        _up = st.file_uploader("Add a knowledge pack (.md or .txt)", type=["md", "txt"],
+                               key="kn_upload")
+        if _up is not None and st.button("Add to Troy", key="kn_add", icon=":material/add:"):
+            try:
+                where = troy_knowledge.save(_up.name, _up.getvalue().decode("utf-8", "replace"),
+                                            knowledge_sync())
+                st.toast(f"Troy has {_up.name} ({where}).")
+            except Exception as e:
+                st.error(f"Couldn't save it: {e}")
+                troy_doctor.log_error("saving a knowledge pack", e)
+            reload_knowledge()
+            st.rerun()
 
     # ---- Troy's drive (D:) ----
     with st.expander(f"Troy's drive ({troy_drive._label()})", key="drive_panel",
