@@ -556,6 +556,20 @@ def t_epr_check(_):
         if blank:
             pauls.append(f"Master row {r} {M[f'B{r}'].value}: blank {', '.join(blank)} — ask Paul, don't copy another row")
 
+    # Master formulas and numbering (WE 12/13/2026: W11's formula was deleted; rows numbered 24-26 twice)
+    for r in range(5, 45):
+        for col, ref in (("T", "S"), ("W", "V")):
+            f = M[f"{col}{r}"].value
+            if not (isinstance(f, str) and f.startswith("=") and f"{ref}{r}" in f):
+                problems.append(f"Master {col}{r}: Days Remaining formula missing or pointing at another row — "
+                                f"copy the formula from {col}5 down (excel_fill_formula)")
+    nums = [M[f"A{r}"].value for r in master_rows]
+    if nums != list(range(1, len(master_rows) + 1)):
+        problems.append(f"Master # column isn't 1-{len(master_rows)} in order — renumber it")
+    cnums = [C[f"A{r}"].value for r in comp_rows]
+    if cnums != list(range(1, len(comp_rows) + 1)):
+        problems.append(f"Completed # column isn't 1-{len(comp_rows)} in order — renumber it")
+
     # Layout + labels (drift every week)
     for ws, want in ((F, "C5"), (M, "D5"), (C, "C5"), (D, "A5")):
         p = ws.sheet_view.pane
