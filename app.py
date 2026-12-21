@@ -30,6 +30,7 @@ import troy_backup   # backup brains: Gemini, then OpenAI, when Claude can't ans
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 import troy_web      # internet, only when Paul tells Troy to go there
+import troy_browser  # laptop: a real browser window Troy drives (asks before send/buy)
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -2314,11 +2315,17 @@ if _turn and _turn.get("ask") and not st.session_state.study_on:
     _ask = _turn["ask"]
     with st.chat_message("assistant"):
         st.markdown(f"🔐 **Can I {_ask['say']}?**")
-        st.caption("I only look — I never change, move or delete anything outside my own "
-                   "Troy folder.")
         _row = st.container(horizontal=True, key="perm_row", gap="small")
-        _once = _row.button("Allow once", key="perm_once", type="primary")
-        _folder = _row.button("Allow this folder", key="perm_folder")
+        if _ask.get("kind") == "browser":
+            st.caption("This step sends something, costs money or can't be undone, so I'm "
+                       "checking with you first. Look at the browser window before you say yes.")
+            _once = _row.button("Allow", key="perm_once", type="primary")
+            _folder = False
+        else:
+            st.caption("I only look — I never change, move or delete anything outside my own "
+                       "Troy folder.")
+            _once = _row.button("Allow once", key="perm_once", type="primary")
+            _folder = _row.button("Allow this folder", key="perm_folder")
         _deny = _row.button("Deny", key="perm_deny")
         if not _ask.get("spoken"):
             _ask["spoken"] = True
@@ -2856,6 +2863,9 @@ def run_claude_turn():
     for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
         kw = dict(turn["kw"])
         step_tools = list(tools)
+        browser = troy_browser.available() and (turn["web"] or troy_browser.is_open())
+        if browser:
+            step_tools += troy_browser.TOOLS
         if turn["web"]:
             step_tools += troy_web.tools(turn["web_fetch"])
             hdr = troy_web.headers(turn["web_fetch"])
@@ -2876,8 +2886,8 @@ def run_claude_turn():
             base = base[:-1] + [last]
         system = [{"type": "text", "text": turn.get("system") or troy_system(),
                    "cache_control": {"type": "ephemeral"}},
-                  {"type": "text", "text": troy_web.REFUSED if turn.get("web_refused")
-                   else troy_web.note(turn["web"])}]
+                  {"type": "text", "text": (troy_web.REFUSED if turn.get("web_refused")
+                   else troy_web.note(turn["web"])) + (troy_browser.NOTE if browser else "")}]
         # Speed rev: instructions + memory are cached, and the reply streams onto the screen
         try:
             response = claude_stream(on_text=turn.get("on_text"), **kw, system=system,
@@ -2950,6 +2960,14 @@ def settle_tool_calls(turn):
             turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
                                     "content": troy_gif.run(call["name"], call["input"])})
             continue
+        if troy_browser.handles(call["name"]):   # laptop browser: asks Paul before send/buy/post
+            if troy_browser.needs_ok(call["name"], call["input"]):
+                turn["ask"] = {**call, "kind": "browser",
+                               "say": troy_browser.describe(call["name"], call["input"])}
+                return False
+            turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
+                                    "content": run_browser(call)})
+            continue
         if troy_excel.handles(call["name"]):     # edits a copy in memory: no permission needed
             turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
                                     "content": troy_excel.run(call["name"], call["input"])})
@@ -2971,12 +2989,25 @@ def settle_tool_calls(turn):
     return True
 
 
+def run_browser(call):
+    folder = (troy_drive.home() / "Files" / "Downloads") if troy_drive.status() == "ready" else None
+    try:
+        return troy_browser.run(call["name"], call["input"], folder)
+    except Exception as e:
+        troy_doctor.log_error("Troy's browser", e)
+        return f"Browser problem: {type(e).__name__}: {str(e)[:200]}"
+
+
 def answer_permission(choice):
     """Paul tapped Allow once / Allow this folder / Deny on Troy's request."""
     turn = st.session_state.tool_turn
     turn["on_text"] = None          # Speed rev: the old live box is gone after a rerun
     ask = turn.pop("ask")
-    if choice == "deny":
+    if ask.get("kind") == "browser":
+        result = (run_browser(ask) if choice != "deny" else
+                  "Paul said no — don't do that step. Stop and tell him where things stand, or "
+                  "ask what he wants instead.")
+    elif choice == "deny":
         result = ("Paul said no to that. Don't try it again unless he asks; answer with what "
                   "you have, or ask him which folder to look in.")
     else:
@@ -3003,7 +3034,7 @@ def abandon_tool_turn():
     """Paul sent a new message while Troy was waiting for his OK."""
     if st.session_state.get("tool_turn"):
         st.session_state.claude_history.append(
-            {"role": "assistant", "content": "(I was waiting for your OK to look on your drive; "
+            {"role": "assistant", "content": "(I was waiting for your OK; "
                                               "you moved on, so I didn't.)"})
         st.session_state.tool_turn = None
 
