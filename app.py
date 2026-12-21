@@ -29,6 +29,7 @@ import troy_files   # Troy makes HTML pages, small apps and scripts
 import troy_backup   # backup brains: Gemini, then OpenAI, when Claude can't answer
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
+import troy_web      # internet, only when Paul tells Troy to go there
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -2848,10 +2849,20 @@ def run_claude_turn():
         tools += troy_excel.TOOLS
     tools += troy_gif.TOOLS          # Troy can always make GIFs
     tools += troy_files.TOOLS        # ...and HTML pages, small apps, scripts
+    if "web" not in turn:            # internet ONLY when Paul's message tells Troy to go there
+        turn["web"] = troy_web.wants_web(recent_paul_text(1))
+        turn["web_fetch"] = True
+        turn["web_blocks"] = []
     for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
         kw = dict(turn["kw"])
-        if tools:
-            kw["tools"] = tools
+        step_tools = list(tools)
+        if turn["web"]:
+            step_tools += troy_web.tools(turn["web_fetch"])
+            hdr = troy_web.headers(turn["web_fetch"])
+            if hdr:
+                kw["extra_headers"] = hdr
+        if step_tools:
+            kw["tools"] = step_tools
         base = claude_messages()
         if editing and base:
             # Cache Paul's message (with the workbook) so it isn't paid for again on every
@@ -2864,12 +2875,24 @@ def run_claude_turn():
             last["content"] = c
             base = base[:-1] + [last]
         system = [{"type": "text", "text": turn.get("system") or troy_system(),
-                   "cache_control": {"type": "ephemeral"}}]
+                   "cache_control": {"type": "ephemeral"}},
+                  {"type": "text", "text": troy_web.REFUSED if turn.get("web_refused")
+                   else troy_web.note(turn["web"])}]
         # Speed rev: instructions + memory are cached, and the reply streams onto the screen
         try:
             response = claude_stream(on_text=turn.get("on_text"), **kw, system=system,
                                      messages=base + turn["extra"])
         except anthropic.APIStatusError as e:
+            if turn["web"] and "web" in str(e).lower() and "signature" not in str(e).lower():
+                # The internet tools were refused (old key setting / tool version):
+                # try search alone, then no internet — and tell Paul why.
+                troy_doctor.log_error("internet tools refused", e)
+                if turn["web_fetch"]:
+                    turn["web_fetch"] = False
+                else:
+                    turn["web"] = False
+                    turn["web_refused"] = True
+                continue
             if "signature" not in str(e).lower() or turn.get("stripped"):
                 raise
             # Safety net: drop the earlier thinking and finish the job without thinking.
@@ -2885,8 +2908,19 @@ def run_claude_turn():
             kw.pop("output_config", None)
             response = claude_stream(on_text=turn.get("on_text"), **kw, system=system,
                                      messages=base + turn["extra"])
+        if turn["web"]:
+            turn["web_blocks"] += [b.model_dump(exclude_none=True) for b in response.content
+                                   if getattr(b, "type", "").startswith("web_")]
+        if getattr(response, "stop_reason", None) == "pause_turn":
+            # a long internet search paused part-way: hand it back so it carries on
+            turn["extra"].append({"role": "assistant",
+                                  "content": [b.model_dump(exclude_none=True) for b in response.content]})
+            continue
         if getattr(response, "stop_reason", None) != "tool_use":
             answer = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
+            srcs = [x for x in troy_web.sources(turn.get("web_blocks")) if x[1] not in (answer or "")]
+            if srcs and answer:
+                answer += "\n\n**Sources:** " + " · ".join(f"[{t[:60]}]({u})" for t, u in srcs)
             st.session_state.claude_history.append(
                 {"role": "assistant", "content": answer or "(no reply)"})
             st.session_state.tool_turn = None
