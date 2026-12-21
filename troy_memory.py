@@ -24,6 +24,7 @@ from uuid import uuid4
 
 LEARN_MODEL = "claude-haiku-5-5"
 MAX_FACTS = 120
+DROPPED = []          # facts pushed out by newer ones (kept in a drive note, not lost)
 MEMORY_PATH = "memory.json"
 KINDS = {"preference": "How Paul wants Troy to work",
          "about": "About Paul",
@@ -121,7 +122,9 @@ def apply_ops(mem, ops):
             have.add(text.lower())
             changed = True
     if changed:
-        newest = sorted(facts.values(), key=lambda f: f.get("t", 0), reverse=True)[:MAX_FACTS]
+        ordered = sorted(facts.values(), key=lambda f: f.get("t", 0), reverse=True)
+        newest = ordered[:MAX_FACTS]
+        DROPPED.extend(ordered[MAX_FACTS:])   # laptop Troy moves these into a note on the drives
         mem = {"v": 1, "facts": sorted(newest, key=lambda f: f.get("t", 0)), "updated": time.time()}
     return mem, changed
 

@@ -645,7 +645,7 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
             (drive / "EPR" / "2026").mkdir(parents=True)
             (drive / "EPR" / "2026" / "notes.txt").write_text("NKC23 finished 11/11")
             (Path(tmp) / "outside.txt").write_text("not on the drive")
-            mod.configure(drive)
+            mod.configure(drive, Path(tmp) / "no-backup-drive")   # never touch the real H: in a test
             mod.on_laptop = lambda: True
             problems = []
             if mod.status() != "ready" or not (drive / "Troy" / "History").is_dir():

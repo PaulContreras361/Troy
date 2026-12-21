@@ -39,7 +39,7 @@ PRIMARY = ROOT                        # Paul's Troy drive (D: "Paul-Troy")
 BACKUP = Path(os.environ.get("TROY_DRIVE_BACKUP") or "H:\\")   # Paul's backup drive (H:)
 BACKUP_FOLDER = ("Paul Projects", "04 Troy", "Troy")   # Troy's own folder on H:
 USING = "main"                        # "main" (D:) or "backup" (H:)
-MIRROR_SUBS = ("History", "Memory", "Chats")
+MIRROR_SUBS = ("History", "Memory", "Chats", "Brain", "Brain/Notes", "Files")
 SUBFOLDERS = ("History", "Chats", "Memory", "Files", "Study")
 MAX_READ_CHARS = 150_000
 MAX_LIST = 200
@@ -100,6 +100,71 @@ def status():
         return "ready"
     ROOT, USING = PRIMARY, "main"
     return "unplugged"
+
+
+def homes():
+    """Every Troy folder that's plugged in right now: D:\\Troy and/or H:\\Paul Projects\\04 Troy\\Troy.
+    Paul's double-save rule: Troy writes his own things to ALL of them."""
+    if not on_laptop():
+        return []
+    out = []
+    for which, root in (("main", PRIMARY), ("backup", BACKUP)):
+        if _there(root):
+            h = _home_on(which)
+            try:
+                h.mkdir(parents=True, exist_ok=True)
+                out.append(h)
+            except OSError:
+                pass
+    return out
+
+
+def write_all(rel, data):
+    """Write one of Troy's own files to every plugged-in Troy folder. Returns the paths written."""
+    done = []
+    for h in homes():
+        t = h / rel
+        try:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(data, (bytes, bytearray)):
+                t.write_bytes(data)
+            else:
+                t.write_text(str(data), encoding="utf-8")
+            done.append(t)
+        except OSError:
+            pass
+    return done
+
+
+def read_newest(rel):
+    """Read one of Troy's own files from whichever Troy folder has the newest copy ('' if none)."""
+    best = None
+    for h in homes():
+        t = h / rel
+        try:
+            if t.is_file() and (best is None or t.stat().st_mtime > best.stat().st_mtime):
+                best = t
+        except OSError:
+            pass
+    if not best:
+        return ""
+    try:
+        return best.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def list_newest(rel_folder, pattern="*"):
+    """{file name: path of newest copy} for one of Troy's folders, across D: and H:."""
+    best = {}
+    for h in homes():
+        try:
+            for f in (h / rel_folder).glob(pattern):
+                if f.is_file() and (f.name not in best or f.stat().st_mtime > best[f.name].stat().st_mtime):
+                    best[f.name] = f
+        except OSError:
+            pass
+    return best
 
 
 def backup_ready():
@@ -390,16 +455,27 @@ def _safe_name(name):
 
 
 def _save(name, content):
-    folder = home() / "Files"
-    target = folder / _safe_name(name)
-    if "." not in target.name:
-        target = target.with_suffix(".txt")
-    n = 2
-    while target.exists():                       # never overwrite
-        target = folder / f"{target.stem.rsplit(' (', 1)[0]} ({n}){target.suffix}"
+    """Save to Troy's Files folder on D: AND H: (double save). Never overwrites."""
+    base = Path(_safe_name(name))
+    if "." not in base.name:
+        base = base.with_suffix(".txt")
+    places = homes() or [home()]
+    pick, n = base.name, 2
+    while any((h / "Files" / pick).exists() for h in places):    # never overwrite (on any drive)
+        pick = f"{base.stem.rsplit(' (', 1)[0]} ({n}){base.suffix}"
         n += 1
-    target.write_text(str(content), encoding="utf-8")
-    return f"Saved {target} ({_size(target.stat().st_size)})."
+    saved = []
+    for h in places:
+        t = h / "Files" / pick
+        try:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            t.write_text(str(content), encoding="utf-8")
+            saved.append(t)
+        except OSError:
+            pass
+    if not saved:
+        return "Couldn't save — no Troy drive is plugged in."
+    return "Saved " + " and ".join(str(t) for t in saved) + f" ({_size(saved[0].stat().st_size)})."
 
 
 # ---- Troy's own records on the drive (no asking: his folder) ------------------
@@ -411,8 +487,7 @@ def save_chat(chat):
     if status() != "ready":
         return
     try:
-        (home() / "Chats" / f"{chat['id']}.json").write_text(
-            json.dumps(chat, indent=1, ensure_ascii=False), encoding="utf-8")
+        write_all(Path("Chats") / f"{chat['id']}.json", json.dumps(chat, indent=1, ensure_ascii=False))
     except Exception:
         pass
 
@@ -421,10 +496,9 @@ def backup_memory(mem):
     if status() != "ready":
         return
     try:
-        d = home() / "Memory"
         text = json.dumps(mem, indent=1, ensure_ascii=False)
-        (d / "memory.json").write_text(text, encoding="utf-8")
-        (d / f"memory {datetime.now():%Y-%m-%d}.json").write_text(text, encoding="utf-8")
+        write_all(Path("Memory") / "memory.json", text)
+        write_all(Path("Memory") / f"memory {datetime.now():%Y-%m-%d}.json", text)
     except Exception:
         pass
 

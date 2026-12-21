@@ -31,6 +31,7 @@ import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
 import troy_web      # internet, only when Paul tells Troy to go there
 import troy_browser  # laptop: a real browser window Troy drives (asks before send/buy)
+import troy_notes    # Troy's topic notes, lessons, past-chat search (on D: and H:)
 
 MAX_PROMPT_CHARS = 8_000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -1552,6 +1553,12 @@ def save_memory(mem):
         st.session_state.mem_payload = json.dumps(st.session_state.memory)
         st.session_state.mem_rev = uuid4().hex
     troy_drive.backup_memory(st.session_state.memory)
+    if troy_memory.DROPPED and troy_notes.ready():     # older facts go into a note, not the bin
+        dropped, troy_memory.DROPPED[:] = list(troy_memory.DROPPED), []
+        try:
+            troy_notes.archive_facts(dropped)
+        except Exception as e:
+            troy_doctor.log_error("keeping Troy's older facts", e)
 
 
 MAX_SAVED_CHATS = 40
@@ -2856,6 +2863,9 @@ def run_claude_turn():
         tools += troy_excel.TOOLS
     tools += troy_gif.TOOLS          # Troy can always make GIFs
     tools += troy_files.TOOLS        # ...and HTML pages, small apps, scripts
+    notes_on = troy_notes.ready()    # laptop with D: or H: plugged in
+    if notes_on:
+        tools += troy_notes.TOOLS    # his notes, lessons and past chats (saved on D: AND H:)
     if "web" not in turn:            # internet ONLY when Paul's message tells Troy to go there
         turn["web"] = troy_web.wants_web(recent_paul_text(1))
         turn["web_fetch"] = True
@@ -2887,7 +2897,8 @@ def run_claude_turn():
         system = [{"type": "text", "text": turn.get("system") or troy_system(),
                    "cache_control": {"type": "ephemeral"}},
                   {"type": "text", "text": (troy_web.REFUSED if turn.get("web_refused")
-                   else troy_web.note(turn["web"])) + (troy_browser.NOTE if browser else "")}]
+                   else troy_web.note(turn["web"])) + (troy_browser.NOTE if browser else "")
+                   + (troy_notes.system_note(recent_paul_text()) if notes_on else "")}]
         # Speed rev: instructions + memory are cached, and the reply streams onto the screen
         try:
             response = claude_stream(on_text=turn.get("on_text"), **kw, system=system,
@@ -2959,6 +2970,15 @@ def settle_tool_calls(turn):
         if troy_gif.handles(call["name"]):       # draws a GIF in memory: no permission needed
             turn["results"].append({"type": "tool_result", "tool_use_id": call["id"],
                                     "content": troy_gif.run(call["name"], call["input"])})
+            continue
+        if troy_notes.handles(call["name"]):     # his own notes on D:/H:: no permission needed
+            try:
+                out = troy_notes.run(call["name"], call["input"],
+                                     list(st.session_state.get("chats", {}).values()))
+            except Exception as e:
+                troy_doctor.log_error("Troy's notes", e)
+                out = f"Notes problem: {type(e).__name__}: {str(e)[:200]}"
+            turn["results"].append({"type": "tool_result", "tool_use_id": call["id"], "content": out})
             continue
         if troy_browser.handles(call["name"]):   # laptop browser: asks Paul before send/buy/post
             if troy_browser.needs_ok(call["name"], call["input"]):
