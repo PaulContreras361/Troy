@@ -14,6 +14,13 @@ other drives (C: etc.).
 Only the laptop Troy can reach the drive. The phone Troy runs on Streamlit's
 servers; when Paul asks it for drive files it says to open Troy on the laptop.
 If the drive is unplugged, Troy says "plug in your drive" and carries on.
+
+BACKUP DRIVE (Dec 21, 2026 — Paul's "just in case"): H:\\Paul Projects\\04 Troy.
+  - When D: is plugged in, Troy works on D: as always, and also keeps a copy of
+    his History, Memory and Chats on H: (H:\\Paul Projects\\04 Troy\\Troy).
+  - When D: is NOT plugged in, Troy switches to H: by himself: his own folder is
+    H:\\Paul Projects\\04 Troy\\Troy, and anywhere else on H: he asks first,
+    same rules as D:. When D: comes back, he goes back to D:.
 """
 
 import base64
@@ -28,6 +35,11 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("TROY_DRIVE") or "D:\\")
 FOLDER_NAME = "Troy"
+PRIMARY = ROOT                        # Paul's Troy drive (D: "Paul-Troy")
+BACKUP = Path(os.environ.get("TROY_DRIVE_BACKUP") or "H:\\")   # Paul's backup drive (H:)
+BACKUP_FOLDER = ("Paul Projects", "04 Troy", "Troy")   # Troy's own folder on H:
+USING = "main"                        # "main" (D:) or "backup" (H:)
+MIRROR_SUBS = ("History", "Memory", "Chats")
 SUBFOLDERS = ("History", "Chats", "Memory", "Files", "Study")
 MAX_READ_CHARS = 150_000
 MAX_LIST = 200
@@ -43,14 +55,27 @@ def _root_path(root):
     return Path(root)
 
 
-def configure(root):
-    global ROOT
+def configure(root, backup=None):
+    global ROOT, PRIMARY, BACKUP
     if root:
-        ROOT = _root_path(root)
+        ROOT = PRIMARY = _root_path(root)
+    if backup:
+        BACKUP = _root_path(backup)
+
+
+def _home_on(which):
+    return BACKUP.joinpath(*BACKUP_FOLDER) if which == "backup" else (PRIMARY / FOLDER_NAME)
 
 
 def home():
-    return ROOT / FOLDER_NAME
+    return _home_on(USING)
+
+
+def _there(root):
+    try:
+        return root.exists() and root.is_dir()
+    except OSError:
+        return False
 
 
 def on_laptop():
@@ -60,27 +85,69 @@ def on_laptop():
 
 def status():
     """'ready', 'unplugged' (laptop, drive not there) or 'cloud' (phone Troy)."""
+    global ROOT, USING
     if not on_laptop():
         return "cloud"
-    try:
-        if ROOT.exists() and ROOT.is_dir():
+    for which, root in (("main", PRIMARY), ("backup", BACKUP)):
+        if not _there(root):
+            continue
+        try:
             for sub in SUBFOLDERS:
-                (home() / sub).mkdir(parents=True, exist_ok=True)
-            return "ready"
-    except OSError:
-        pass
+                (_home_on(which) / sub).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        ROOT, USING = root, which
+        return "ready"
+    ROOT, USING = PRIMARY, "main"
     return "unplugged"
+
+
+def backup_ready():
+    """True when Troy is on D: and H: is plugged in too (so he can keep a copy there)."""
+    return on_laptop() and USING == "main" and _there(PRIMARY) and _there(BACKUP)
+
+
+def mirror_to_backup(max_files=2000):
+    """Copy Troy's History, Memory and Chats from D: to H: (only new or changed files).
+    Returns how many files were copied. Never deletes anything on H:."""
+    if not backup_ready():
+        return 0
+    import shutil
+    copied = 0
+    for sub in MIRROR_SUBS:
+        src, dst = _home_on("main") / sub, _home_on("backup") / sub
+        try:
+            dst.mkdir(parents=True, exist_ok=True)
+            for f in sorted(src.glob("*"))[:max_files]:
+                if not f.is_file():
+                    continue
+                t = dst / f.name
+                st_ = f.stat()
+                if t.exists() and t.stat().st_mtime >= st_.st_mtime:
+                    continue          # H: copy is the same or newer — never overwrite newer
+                shutil.copy2(f, t)
+                copied += 1
+        except OSError:
+            continue
+    return copied
 
 
 def status_line(s=None):
     s = s or status()
+    if s == "ready" and USING == "backup":
+        return (f"🟡 Drive {_label(PRIMARY)} isn't plugged in — Troy is using his BACKUP on "
+                f"{_label()} — his folder is {home()}")
+    if s == "ready" and backup_ready():
+        return (f"🟢 Drive {_label()} connected — Troy's folder is {home()} · "
+                f"backup copy kept on {_label(BACKUP)}")
     return {"ready": f"🟢 Drive {_label()} connected — Troy's folder is {home()}",
             "unplugged": f"🔌 Drive {_label()} isn't plugged in. Plug it in and Troy will use it again.",
             "cloud": f"☁️ This is the phone/cloud Troy — drive {_label()} is only on the laptop Troy."}[s]
 
 
-def _label():
-    return str(ROOT).rstrip("\\/") or str(ROOT)
+def _label(root=None):
+    root = ROOT if root is None else root
+    return str(root).rstrip("\\/") or str(root)
 
 
 # ---- Fence and permission -----------------------------------------------------
@@ -150,7 +217,7 @@ TOOLS = [
 ]
 
 SYSTEM_NOTE = {
-    "ready": "\nPAUL'S EXTERNAL DRIVE ({drive}) is connected. Use the drive tools when Paul asks about "
+    "ready": "{backup}\nPAUL'S EXTERNAL DRIVE ({drive}) is connected. Use the drive tools when Paul asks about "
              "files or folders on it, or when a file there would answer his question. Your own folder "
              "is {home} (History, Chats, Memory, Files). Looking outside your folder pauses for Paul's "
              "OK — that's normal, just ask for what you need.",
@@ -163,7 +230,12 @@ SYSTEM_NOTE = {
 
 def system_note(s=None):
     s = s or status()
-    return SYSTEM_NOTE[s].format(drive=_label(), home=home())
+    b = ""
+    if s == "ready" and USING == "backup":
+        b = (f"\nNOTE: Paul's Troy drive {_label(PRIMARY)} is unplugged, so you are on his BACKUP "
+             f"drive {_label()} (H:). Same rules: your folder needs no asking; anywhere else on "
+             f"{_label()} ask Paul first. Never write outside your folder.")
+    return SYSTEM_NOTE[s].format(drive=_label(), home=home(), backup=b)
 
 
 def tool_target(name, args):

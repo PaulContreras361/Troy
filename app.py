@@ -1524,10 +1524,16 @@ if "knowledge" not in st.session_state:
 
 
 # ---- Paul's external drive (laptop Troy only) ----
-troy_drive.configure(secret("TROY_DRIVE"))
-drive_state = troy_drive.status()
+troy_drive.configure(secret("TROY_DRIVE"), secret("TROY_DRIVE_BACKUP"))
+drive_state = troy_drive.status()          # D: first; if unplugged, H:\Paul Projects\04 Troy
 if drive_state == "ready":
-    troy_doctor.add_mirror(troy_drive.history_file())   # problems kept for good on D:
+    troy_doctor.add_mirror(troy_drive.history_file())   # problems kept for good on the drive
+    if not st.session_state.get("drive_mirrored"):        # once per visit: copy D: -> H: backup
+        st.session_state.drive_mirrored = True
+        try:
+            troy_drive.mirror_to_backup()
+        except Exception as e:
+            troy_doctor.log_error("copying Troy's folder to the H: backup", e)
 if "drive_allowed" not in st.session_state:
     st.session_state.drive_allowed = set()   # folders Paul said yes to, this visit only
 

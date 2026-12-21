@@ -672,11 +672,24 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
             if files != ["summary (2).md", "summary.md"] or \
                     (drive / "Troy" / "Files" / "summary.md").read_text() != "one":
                 problems.append(f"save overwrote or misnamed files: {files}")
-            mod.configure(Path(tmp) / "not-plugged-in")
+            # backup drive (H:): used only when the main drive is unplugged
+            bk = Path(tmp) / "H"
+            bk.mkdir()
+            mod.configure(Path(tmp) / "not-plugged-in", bk)
+            if mod.status() != "ready" or mod.USING != "backup" or \
+                    not (bk / "Paul Projects" / "04 Troy" / "Troy" / "History").is_dir():
+                problems.append("didn't switch to the H: backup when the main drive was unplugged")
+            mod.configure(drive, bk)
+            mod.status()
+            mod.backup_memory({"v": 1})
+            if mod.USING != "main" or mod.mirror_to_backup() < 1 or \
+                    not (bk / "Paul Projects" / "04 Troy" / "Troy" / "Memory" / "memory.json").exists():
+                problems.append("didn't go back to the main drive / copy to the H: backup")
+            mod.configure(Path(tmp) / "not-plugged-in", Path(tmp) / "no-backup-either")
             if mod.status() != "unplugged":
                 problems.append("an unplugged drive wasn't noticed")
         return (not problems, "asks before looking outside D:\\Troy, fence holds, never overwrites, "
-                "notices when unplugged" if not problems else "; ".join(problems))
+                "notices when unplugged, falls back to the H: backup" if not problems else "; ".join(problems))
     _check(results, "Drive: permission, fence, save, unplugged", t_drive)
     return results
 

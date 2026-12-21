@@ -16,6 +16,7 @@ Paul adds or removes packs in the sidebar under "Troy's knowledge".
 """
 
 import base64
+import os
 import re
 from pathlib import Path
 
@@ -45,16 +46,49 @@ def parse(name, text):
 
 
 # ---- loading / saving -------------------------------------------------------
+# Extra places Troy reads knowledge packs from on the laptop (Dec 21, 2026):
+# Paul's work folders on H: (backup drive) and D: (Troy's drive). If the same pack
+# is in more than one place, the NEWEST copy wins, so an update on H: is never missed.
+DRIVE_DIRS = [Path(d) for d in (os.environ.get("TROY_KNOWLEDGE_DIRS") or
+              "H:\\Paul Projects\\04 Troy\\troy_knowledge;"
+              "H:\\Paul Projects\\04 Troy;"
+              "D:\\Paul Projects\\04 Troy\\troy_knowledge;"
+              "D:\\Troy\\Files\\Map Editor QA").split(";") if d.strip()]
+
+
+def _dir_ok(d):
+    try:
+        return d.is_dir()
+    except OSError:
+        return False
+
+
 def load_local():
-    packs = []
-    if LOCAL_DIR.is_dir():
-        for p in sorted(LOCAL_DIR.iterdir()):
-            if p.suffix.lower() in (".md", ".txt") and p.is_file():
-                try:
-                    packs.append(dict(parse(p.name, p.read_text("utf-8", "replace")), where="laptop"))
-                except OSError:
-                    pass
-    return packs
+    best = {}
+    dirs = [(LOCAL_DIR, "laptop")]
+    if os.name == "nt" or os.environ.get("TROY_KNOWLEDGE_DIRS"):
+        dirs += [(d, str(d)) for d in DRIVE_DIRS]
+    for d, where in dirs:
+        if not _dir_ok(d):
+            continue
+        try:
+            files = sorted(d.iterdir())
+        except OSError:
+            continue
+        for p in files:
+            try:
+                if p.suffix.lower() not in (".md", ".txt") or not p.is_file():
+                    continue
+                if p.name.lower() in ("readme.txt", "00 read me.txt"):
+                    continue
+                mt = p.stat().st_mtime
+                key = p.name.lower()
+                if key in best and best[key][0] >= mt:
+                    continue
+                best[key] = (mt, dict(parse(p.name, p.read_text("utf-8", "replace")), where=where))
+            except OSError:
+                pass
+    return [best[k][1] for k in sorted(best)]
 
 
 def load_repo(sync):
