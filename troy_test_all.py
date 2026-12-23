@@ -52,13 +52,16 @@ def leaked_keys():
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows can't print → or emoji
     results = []
 
     def report(name, good, out=""):
         results.append(good)
         print(("PASS " if good else "FAIL ") + name, flush=True)
         if not good:
-            print("\n".join("     " + line for line in out.splitlines()[-25:]), flush=True)
+            lines = [ln for ln in out.splitlines() if ln.startswith("FAIL")] or out.splitlines()[-25:]
+            print("\n".join("     " + ln for ln in lines), flush=True)
 
     for script in SCRIPTS:
         report(script, *run([script]))
