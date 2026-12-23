@@ -281,7 +281,7 @@ def sample_files():
     ws = wb.active
     ws.title = "EPR Master Tracker"
     ws.append(["#", "EPR ID", "Date Received", "Days"])
-    ws.append([1, "NKC23", datetime(2026, 4, 2), 5])
+    ws.append([1, "TEST01", datetime(2026, 4, 2), 5])
     ws.append([2, "XKC74", datetime(2026, 4, 27), "=D2+1"])
     wb.create_sheet("DJ Summary").append(["Total", 2])
     buf = io.BytesIO()
@@ -295,7 +295,7 @@ def sample_files():
         f"<script>const UNITS = {coords};\nfunction drawMap(){{ return 'real code here'; }}</script>"
         "</body></html>").encode()
 
-    files["sample.csv"] = b"EPR,Requester\nNKC23,Carol Wentz\n"
+    files["sample.csv"] = b"EPR,Requester\nTEST01,Jane Sample\n"
     files["sample.txt"] = b"Plain text note for Troy."
 
     buf = io.BytesIO()
@@ -311,7 +311,7 @@ def sample_files():
            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Excavation Permit Notes</w:t></w:r></w:p>'
            '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>'
            '<w:r><w:t>Call Texas 811 first</w:t></w:r></w:p>'
-           '<w:p><w:r><w:t>Permit NKC23 closed on 11/11.</w:t></w:r></w:p>'
+           '<w:p><w:r><w:t>Permit TEST01 closed on 11/11.</w:t></w:r></w:p>'
            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>EPR</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Status</w:t></w:r></w:p></w:tc></w:tr>'
            '<w:tr><w:tc><w:p><w:r><w:t>XKC74</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Open</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
            '</w:body></w:document>')
@@ -492,7 +492,7 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
     def t_xlsx():
         parts, prob = read("sample.xlsx")
         txt = parts[0]["data"].decode("utf-8", "replace") if parts else ""
-        good = ("Tab: EPR Master Tracker" in txt and "NKC23" in txt and "04/02/2026" in txt
+        good = ("Tab: EPR Master Tracker" in txt and "TEST01" in txt and "04/02/2026" in txt
                 and "Tab: DJ Summary" in txt)
         return (not prob and good, prob or ("every tab read, dates readable" if good else
                                             "Excel text is missing rows, tabs or dates"))
@@ -509,7 +509,7 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
         parts, prob = read("sample.docx")
         txt = parts[0]["data"].decode("utf-8", "replace") if parts else ""
         good = ("# Excavation Permit Notes" in txt and "• Call Texas 811 first" in txt
-                and "NKC23" in txt and "Row 2: XKC74 | Open" in txt)
+                and "TEST01" in txt and "Row 2: XKC74 | Open" in txt)
         return (not prob and good, prob or ("heading, bullets, text and table read" if good
                                             else "Word text is missing headings, bullets or tables"))
 
@@ -643,7 +643,7 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
         with tempfile.TemporaryDirectory() as tmp:
             drive = Path(tmp) / "E"
             (drive / "EPR" / "2026").mkdir(parents=True)
-            (drive / "EPR" / "2026" / "notes.txt").write_text("NKC23 finished 11/11")
+            (drive / "EPR" / "2026" / "notes.txt").write_text("TEST01 finished 11/11")
             (Path(tmp) / "outside.txt").write_text("not on the drive")
             mod.configure(drive, Path(tmp) / "no-backup-drive")   # never touch the real H: in a test
             mod.on_laptop = lambda: True
@@ -662,7 +662,7 @@ def offline_checks(app_src=None, study_src=None, memory_src=None, drive_src=None
                     problems.append(f"fence let Troy reach {bad}")
             if "notes.txt" not in mod.run("drive_find", {"name_contains": "notes", "folder": ""}):
                 problems.append("find didn't find the file")
-            if "NKC23" not in mod.run("drive_read", {"path": "EPR/2026/notes.txt"}):
+            if "TEST01" not in mod.run("drive_read", {"path": "EPR/2026/notes.txt"}):
                 problems.append("couldn't read a text file")
             if "Not allowed" not in mod.run("drive_read", {"path": "../outside.txt"}):
                 problems.append("read a file outside the drive")
