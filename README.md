@@ -69,7 +69,7 @@ GEMINI_API_KEY = "your-api-key"
 
 4. Open the deployed app URL in a browser on either device. On iPhone, open it in Safari, tap **Share**, then **Add to Home Screen**.
 
-Do not commit your actual `secrets.toml` to the repository. Check the deployment's access settings before sharing its URL or entering sensitive information. Chat history is kept only in the current browser session and is not synced between devices.
+Do not commit your actual `secrets.toml` to the repository. Check the deployment's access settings before sharing its URL or entering sensitive information. Chats are saved in that device's browser and are not synced between devices.
 
 ## Security
 
@@ -105,7 +105,7 @@ Open ☰ → **Troy's health**.
 - **Problems Troy noticed** — every real error, from Troy and from the phone (including two voices at once), with the time. Keys are never written to the log.
 - **Double-check answers about files** (Settings) — after Troy answers from a file, a second pass checks the facts against the file, fixes them, and checks again.
 - **Auto-adjust** — Claude busy: Troy waits and retries. Troy's Claude model retired: he switches to the other model and notes it.
-- **Self-repair** — **Ask Troy to fix it**: Troy reads his problem list and code from GitHub, writes a fix, tests it with the checkup (one retry if it breaks a check), and opens it as a pull request. Nothing changes until you tap **Approve**. **Undo last fix** puts the files back. Repairs may only change `app.py`, `troy_study.py` and `requirements.txt` — never `troy_doctor.py`, so Approve/Undo always keep working.
+- **Self-repair** — **Ask Troy to fix it**: Troy reads his problem list and code from GitHub, writes a fix, tests it with the checkup (one retry if it breaks a check), and opens it as a pull request. Nothing changes until you tap **Approve**. **Undo last fix** puts the files back. Repairs may only change `app.py`, `troy_study.py`, `troy_memory.py`, `troy_drive.py` and `requirements.txt` — never `troy_doctor.py`, so Approve/Undo always keep working.
 
 Self-repair needs a GitHub key in Streamlit Secrets:
 

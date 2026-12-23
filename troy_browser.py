@@ -42,6 +42,8 @@ _RISKY = re.compile(
     r"confirm|delete|remove|cancel (my|subscription|account|order)|sign ?up|register|create account|"
     r"agree|accept|subscribe|transfer|withdraw|donate|book now|reserve|apply|upload|share|reply|"
     r"save changes|update account|unsubscribe|i understand)\b", re.I)
+# On a BUTTON (not a link) these often finish something, so Paul says yes first.
+_FINISH = re.compile(r"\b(continue|yes|ok|okay|finish|done|complete|save|proceed|next step|sign ?in|log ?in)\b", re.I)
 _SECRET = re.compile(r"(pass(word|code)?|\bpin\b|cvv|cvc|security code|card ?(number|no)|cc-?num|"
                      r"credit|debit|routing|account ?(number|no)|iban|swift|ssn|social security|"
                      r"tax ?id|one-time|otp|2fa|verification code)", re.I)
@@ -210,7 +212,8 @@ _SNAP_JS = r"""
     if (n >= maxItems) break;
     if (!vis(e) || e.disabled) continue;
     n += 1; e.setAttribute('data-troy-ref', String(n));
-    const tag = e.tagName.toLowerCase(); const type = (e.getAttribute('type') || '').toLowerCase();
+    const tag = e.tagName.toLowerCase(); const type = (e.getAttribute('type') ||
+      (tag === 'button' && e.form ? 'submit' : '')).toLowerCase();   // a plain <button> in a form submits it
     let kind = tag === 'a' || e.getAttribute('role') === 'link' ? 'link'
              : tag === 'select' ? 'dropdown' : (tag === 'input' || tag === 'textarea' || e.isContentEditable)
              ? (['checkbox','radio','submit','button','reset','image'].includes(type) ? (type === 'submit' ? 'button' : type) : 'box')
@@ -346,6 +349,8 @@ def needs_ok(name, args):
         it = _item(args.get("ref"))
         blob = f"{it.get('text', '')} {it.get('meta', '')}"
         if _RISKY.search(it.get("text", "")):
+            return True
+        if it.get("kind") != "link" and _FINISH.search(it.get("text", "")):
             return True
         # a plain "submit" button sends a form — unless it's just a search button
         return " submit" in f" {it.get('meta', '')}" and not _SEARCHY.search(blob)

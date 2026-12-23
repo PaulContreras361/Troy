@@ -66,7 +66,8 @@ except Exception:  # pragma: no cover
 
 def when(ts):
     """'Fri 1:43 PM' in Paul's time."""
-    return datetime.fromtimestamp(ts, CENTRAL).strftime("%a %-I:%M %p")
+    d = datetime.fromtimestamp(ts, CENTRAL)      # no "%-I": Windows refuses it and the page crashes
+    return f"{d:%a} {d.hour % 12 or 12}:{d:%M %p}"
 
 
 # =====================================================================
@@ -807,6 +808,8 @@ def double_check(claude_client, model, file_blocks, question, answer, rounds=2):
             if fixes:
                 return current, "🔎 Double-checked against your file and fixed: " + "; ".join(fixes)
             return current, "🔎 Double-checked against your file."
+        if rounds == 1:
+            return current, "🔎 Double-checked against your file and fixed: " + ("; ".join(fixes) or "a detail")
         return current, ("🔎 Double-checked and fixed: " + "; ".join(fixes)
                          + ". (Still changing after two checks — worth a look.)")
     except Exception as e:
@@ -859,7 +862,8 @@ REPAIR_SYSTEM = """You repair Troy, a Streamlit (Python) personal assistant app 
 iPhone and a Windows laptop. You get the problems Troy recorded and his current code.
 Make the SMALLEST change that fixes the problems. Keep every existing feature and the
 plain-English comments style. Never put keys or secrets in code. Only change these files:
-app.py, troy_study.py, requirements.txt.
+app.py, troy_study.py, troy_memory.py, troy_drive.py, requirements.txt.
+requirements.txt holds exact locked versions: change one only if a problem names it.
 
 Reply with ONLY this JSON:
 {"summary": "2-4 plain-English sentences for Paul: what was wrong and what you changed",

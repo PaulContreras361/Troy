@@ -410,12 +410,13 @@ def _read(real):
                                              "data": base64.b64encode(out.getvalue()).decode()}}]
     if ext == ".xlsx":
         import openpyxl
+        from openpyxl.utils import get_column_letter
         wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
         lines = [f"Excel {real.name} — tabs: " + ", ".join(wb.sheetnames)]
         for ws in wb.worksheets:
             lines.append(f"=== Tab: {ws.title} ===")
             for r, row in enumerate(ws.iter_rows(values_only=True), 1):
-                cells = [f"{chr(64 + c) if c <= 26 else c}={v.strftime('%m/%d/%Y') if isinstance(v, datetime) else v}"
+                cells = [f"{get_column_letter(c)}={v.strftime('%m/%d/%Y') if isinstance(v, datetime) else v}"
                          for c, v in enumerate(row, 1) if v not in (None, "")]
                 if cells:
                     lines.append(f"Row {r}: " + " | ".join(cells))

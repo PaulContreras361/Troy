@@ -14,14 +14,16 @@ Made files show under Troy's reply with a Download button; HTML and SVG also get
 
 import re
 
+from troy_visit import visit_dict, visit_list
+
 MAX_FILE_CHARS = 3_000_000
 TEXT_TYPES = {".html": "text/html", ".htm": "text/html", ".py": "text/x-python",
               ".js": "text/javascript", ".css": "text/css", ".md": "text/markdown",
               ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json",
               ".svg": "image/svg+xml", ".xml": "application/xml", ".bat": "text/plain",
               ".ps1": "text/plain"}
-_files = {}     # name -> text (Paul's code files + files Troy made), this visit
-_made = []      # [(name, bytes, mime)] made this turn
+_files = visit_dict("troy_files_open")     # name -> text (Paul's code files + files Troy made), this visit
+_made = visit_list("troy_files_made")      # [(name, bytes, mime)] made this turn
 
 
 def mime_for(name):

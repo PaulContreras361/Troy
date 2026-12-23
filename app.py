@@ -991,6 +991,26 @@ attached files.
 
 st.set_page_config(page_title="TROY", layout="centered")
 
+
+def stranger_on_wifi():
+    """Laptop Troy can reach Paul's drives and browser, and Streamlit answers every device on the
+    same Wi-Fi. Let only the laptop itself in, unless Paul sets TROY_ALLOW_WIFI = "yes"."""
+    if sys.platform != "win32" and not os.environ.get("TROY_LAPTOP_TEST"):
+        return False                      # phone/cloud Troy: Streamlit's Sharing setting guards him
+    try:
+        if str(st.secrets["TROY_ALLOW_WIFI"]).lower() in ("yes", "true", "1"):
+            return False
+    except Exception:
+        pass
+    ip = st.context.ip_address            # None when it's this same computer
+    return bool(ip) and ip not in ("127.0.0.1", "::1")
+
+
+if stranger_on_wifi():
+    st.error("Troy only opens on Paul's laptop. (Paul: to allow your own Wi-Fi devices, add "
+             'TROY_ALLOW_WIFI = "yes" to .streamlit/secrets.toml.)')
+    st.stop()
+
 st.markdown(
     """
     <style>
@@ -1447,7 +1467,9 @@ export default function(component) {
   const MEM = "troy_memory_v1";  // what Troy has learned about Paul (this device's copy)
   if (!data) return;
   if (data.save_rev && window.__troySavedRev !== data.save_rev) {
-    try { localStorage.setItem(KEY, data.save); window.__troySavedRev = data.save_rev; } catch (e) {}
+    try { localStorage.setItem(KEY, data.save); window.__troySavedRev = data.save_rev; }
+    catch (e) { window.__troySavedRev = data.save_rev;
+      if (window.__troyDoc) window.__troyDoc.add("saving chats", "This device has no room left, so new chats are not being saved. Delete old chats."); }
   }
   if (data.keys_rev && window.__troyKeysRev !== data.keys_rev) {
     try { localStorage.setItem(KEYS, data.keys); window.__troyKeysRev = data.keys_rev; } catch (e) {}
@@ -1676,7 +1698,7 @@ with st.sidebar:
             try:
                 keys = json.loads(saved["keys"]) or {}
                 st.session_state.saved_keys = {
-                    k: v for k, v in keys.items() if k in ("claude", "gemini") and v
+                    k: v for k, v in keys.items() if k in ("claude", "gemini", "openai") and v
                 }
             except Exception:
                 pass
@@ -2025,7 +2047,7 @@ with st.sidebar:
             st.session_state.saved_keys = {}
             st.session_state.keys_payload = "{}"
             st.session_state.keys_rev = uuid4().hex
-            for k in ("type_claude_key", "type_gemini_key"):
+            for k in ("type_claude_key", "type_gemini_key", "type_openai_key"):
                 st.session_state.pop(k, None)
             st.session_state.wipe_voice = True
             st.session_state.confirm_wipe = False
@@ -2872,7 +2894,8 @@ def run_claude_turn():
         turn["web"] = troy_web.wants_web(recent_paul_text(1))
         turn["web_fetch"] = True
         turn["web_blocks"] = []
-    for _ in range(80 if editing else 12):    # a full EPR pass takes many small steps
+    # A full EPR pass, a browser job or a drive search takes many small steps.
+    for _ in range(80 if editing else 40 if turn["web"] or drive_state == "ready" else 15):
         kw = dict(turn["kw"])
         step_tools = list(tools)
         browser = troy_browser.available() and (turn["web"] or troy_browser.is_open())
@@ -2939,8 +2962,21 @@ def run_claude_turn():
             turn["extra"].append({"role": "assistant",
                                   "content": [b.model_dump(exclude_none=True) for b in response.content]})
             continue
+        cut_off = getattr(response, "stop_reason", None) == "max_tokens"
+        if cut_off and not turn.get("cut_retry") and any(
+                getattr(b, "type", "") == "tool_use" for b in response.content):
+            # The file he was writing was too long for one reply, so it was lost. Build it in parts.
+            turn["cut_retry"] = True
+            turn["extra"].append({"role": "user", "content": (
+                "(Automatic note, not from Paul: your last tool call was cut off because it was too "
+                "long, so nothing was made. Do it in parts: make_file with a shorter working version "
+                "first, then add the rest with edit_file in small steps.)")})
+            continue
         if getattr(response, "stop_reason", None) != "tool_use":
             answer = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
+            if cut_off:
+                answer = (answer + "\n\n⚠️ I ran out of room and got cut off, so this isn't finished. "
+                          "Say **keep going**, or ask for it in smaller parts.").strip()
             srcs = [x for x in troy_web.sources(turn.get("web_blocks")) if x[1] not in (answer or "")]
             if srcs and answer:
                 answer += "\n\n**Sources:** " + " · ".join(f"[{t[:60]}]({u})" for t, u in srcs)
@@ -2956,7 +2992,12 @@ def run_claude_turn():
         if not settle_tool_calls(turn):
             return None                      # waiting for Allow / Deny
         turn["extra"].append({"role": "user", "content": turn["results"]})
-    raise RuntimeError("Troy took too many steps for one answer")
+    # Say so plainly instead of failing (an error here would hand the job to a backup brain).
+    answer = ("⚠️ This job took more steps than I allow in one go, so I stopped before finishing. "
+              "Say **keep going** and I'll pick it up, or give me a smaller piece.")
+    st.session_state.claude_history.append({"role": "assistant", "content": answer})
+    st.session_state.tool_turn = None
+    return answer
 
 
 def settle_tool_calls(turn):

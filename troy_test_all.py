@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = ["troy_doctor.py", "troy_excel_selftest.py", "troy_backup.py", "troy_files.py",
-           "troy_gif.py", "troy_knowledge.py", "troy_web.py", "troy_builder.py"]
+           "troy_gif.py", "troy_knowledge.py", "troy_web.py", "troy_builder.py", "troy_fixes_selftest.py"]
 
 # Opens Troy's real page with no browser and checks that nothing crashes.
 OPEN_TROY = """
@@ -32,6 +32,8 @@ def run(args):
     env = {k: v for k, v in os.environ.items()
            if not k.endswith("_API_KEY") and k not in ("GITHUB_TOKEN", "TROY_MEMORY_REPO")}
     env["PYTHONIOENCODING"] = "utf-8"
+    if "-c" in args:       # opening the page on the laptop must not use the real D: or H:
+        env["TROY_DRIVE"] = env["TROY_DRIVE_BACKUP"] = str(HERE / "no-drive-in-tests")
     try:
         p = subprocess.run([sys.executable, *args], cwd=HERE, env=env, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=300)

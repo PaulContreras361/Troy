@@ -18,11 +18,13 @@ import math
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
+from troy_visit import visit_dict, visit_list
+
 MAX_SIDE = 800
 MAX_FRAMES = 360
 MAX_BYTES = 12_000_000
-_uploads = {}      # name -> bytes (images and GIFs Paul sent this visit)
-_made = []         # [(filename, bytes)] made during this turn
+_uploads = visit_dict("troy_gif_uploads")      # name -> bytes (images and GIFs Paul sent this visit)
+_made = visit_list("troy_gif_made")         # [(filename, bytes)] made during this turn
 
 
 def remember_uploads(files):

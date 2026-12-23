@@ -28,11 +28,17 @@ WEB_NAMES = ("web_search", "web_fetch")
 _URL = re.compile(r"(https?://\S+|www\.\S+|\b[\w-]+\.(com|org|net|gov|edu|io|us|info|co)\b(/\S*)?)",
                   re.I)
 _GO = re.compile(
-    r"\b(go (to|on|there|online|look)|go on the (internet|web|net)|get on the (internet|web)|"
+    r"\b(go (to|there|online|look)|go on the (internet|web|net)|get on the (internet|web)|"
     r"look (it|that|this|them) up|look up|search (the |for |on |it|that|online|google)|"
     r"google (it|that|this|for)?|internet|online|on the web|the web\b|web ?site|webpage|web page|"
     r"browse|check the (site|page|link|web)|open (the |this |that )?(link|site|page|url)|"
     r"latest news|news (today|on|about))\b", re.I)
+# "go to", "look up" and "search it" can also mean his own files. When the message is about those
+# and never mentions the web, Troy stays offline.
+_WEB_WORD = re.compile(r"\b(internet|online|web|web ?site|web ?page|google|site|link|url|browse|news)\b", re.I)
+_MINE = re.compile(r"\b(section|tracker|workbook|spreadsheet|excel|tab|row|column|cell|sheet|page \d+|pdf|"
+                   r"folder|drive|notes?|lesson|chats?|my files?|this file|attached|next (one|step|part)|step \d+)\b",
+                   re.I)
 # Paul telling Troy NOT to go online wins over everything else in that message.
 _STAY = re.compile(r"\b(don'?t|do not|no|stay off|never)\b[^.?!]{0,25}\b(internet|online|web|"
                    r"look (it )?up|search)", re.I)
@@ -43,7 +49,11 @@ def wants_web(text):
     t = (text or "").strip()
     if not t or _STAY.search(t):
         return False
-    return bool(_URL.search(t) or _GO.search(t))
+    if _URL.search(t):
+        return True
+    if _MINE.search(t) and not _WEB_WORD.search(t):
+        return False
+    return bool(_GO.search(t))
 
 
 def tools(with_fetch=True):
@@ -99,7 +109,9 @@ def selftest():
            "what's on https://www.osha.gov/excavation", "Troy go there", "check the website for P6 25",
            "google it", "go online and find the price", "open this link www.example.com"]
     no = ["what time is it", "fix my EPR tracker", "make a gif of a dove", "how deep is the trench",
-          "don't go on the internet, just tell me", "draw the 6 inch line"]
+          "don't go on the internet, just tell me", "draw the 6 inch line", "go to the next section",
+          "let's go on with the lesson", "search it in my tracker", "look up HKC in the workbook",
+          "go to row 14 on the Master tab"]
     bad = [t for t in yes if not wants_web(t)] + [t for t in no if wants_web(t)]
     blocks = [{"type": "web_search_tool_result", "content": [
         {"type": "web_search_result", "title": "OSHA", "url": "https://www.osha.gov/x"}]},
