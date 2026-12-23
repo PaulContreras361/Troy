@@ -26,6 +26,7 @@ import troy_memory   # Troy learns what Paul wants; how hard Troy thinks
 import troy_knowledge   # background packs on Paul's projects (kept private)
 import troy_gif   # Troy makes animated GIFs
 import troy_files   # Troy makes HTML pages, small apps and scripts
+import troy_builder   # what Troy asks before a new app; app-building guide
 import troy_backup   # backup brains: Gemini, then OpenAI, when Claude can't answer
 import troy_drive    # Paul's external drive (D:) on the laptop
 import troy_excel    # Troy edits Paul's Excel workbooks and hands back the next revision
@@ -1284,7 +1285,8 @@ def troy_system(base=None):
                       + troy_knowledge.system_note(st.session_state.get("knowledge") or [],
                                                    recent_paul_text())
                       + troy_drive.system_note(drive_state) + troy_excel.system_note()
-                      + troy_gif.SYSTEM_NOTE + troy_files.SYSTEM_NOTE)
+                      + troy_gif.SYSTEM_NOTE + troy_files.SYSTEM_NOTE
+                      + troy_builder.system_note(recent_paul_text()))
 
 
 def recent_paul_text(n=3):

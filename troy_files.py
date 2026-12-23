@@ -171,7 +171,8 @@ TOOLS = [
 
 SYSTEM_NOTE = """
 FILES AND SMALL APPS: You can build things for Paul like Claude does. When he asks for an app, tool,
-calculator, page or program, BUILD it with make_file — usually one self-contained HTML file (HTML, CSS
+calculator, page or program, BUILD it with make_file (for a new app, first ask the short questions
+under BEFORE BUILDING A NEW APP) — usually one self-contained HTML file (HTML, CSS
 and JavaScript together, no outside links needed, works offline on phone or laptop, clean and easy to
 read, big tap targets). Python scripts when he wants something to run on his laptop. Don't paste long
 code into the chat — make the file. To change one of his files or one you made, use edit_file

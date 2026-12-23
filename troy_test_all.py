@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = ["troy_doctor.py", "troy_excel_selftest.py", "troy_backup.py", "troy_files.py",
-           "troy_gif.py", "troy_knowledge.py", "troy_web.py"]
+           "troy_gif.py", "troy_knowledge.py", "troy_web.py", "troy_builder.py"]
 
 # Opens Troy's real page with no browser and checks that nothing crashes.
 OPEN_TROY = """
