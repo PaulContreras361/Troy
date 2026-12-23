@@ -1003,7 +1003,7 @@ def stranger_on_wifi():
     except Exception:
         pass
     ip = st.context.ip_address            # None when it's this same computer
-    return bool(ip) and ip not in ("127.0.0.1", "::1")
+    return isinstance(ip, str) and ip not in ("", "127.0.0.1", "::1")
 
 
 if stranger_on_wifi():

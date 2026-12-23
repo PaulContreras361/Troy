@@ -125,7 +125,10 @@ def apply_ops(mem, ops):
         ordered = sorted(facts.values(), key=lambda f: f.get("t", 0), reverse=True)
         newest = ordered[:MAX_FACTS]
         DROPPED.extend(ordered[MAX_FACTS:])   # laptop Troy moves these into a note on the drives
-        mem = {"v": 1, "facts": sorted(newest, key=lambda f: f.get("t", 0)), "updated": time.time()}
+        mem = {"v": 1, "facts": sorted(newest, key=lambda f: f.get("t", 0)),
+               # always later than the copy it came from (Windows' clock can repeat a value,
+               # and then a "forget" could lose to the older copy)
+               "updated": max(time.time(), mem["updated"] + 0.001)}
     return mem, changed
 
 

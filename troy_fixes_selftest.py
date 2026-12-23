@@ -1,10 +1,13 @@
 """Proves the Dec 22, 2026 fixes stay fixed. Run: python troy_fixes_selftest.py (no keys, no cost)"""
 
+import os
 import re
 import tempfile
 from pathlib import Path
 
-from streamlit.testing.v1 import AppTest
+os.environ["TROY_DRIVE"] = os.environ["TROY_DRIVE_BACKUP"] = "no-drive-in-tests"   # never the real D: or H:
+
+from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import troy_browser
 import troy_doctor
