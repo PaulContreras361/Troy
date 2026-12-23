@@ -721,7 +721,7 @@ PAUL'S EPR TRACKER RULES (follow exactly; these come from Paul's own decisions):
 LESSONS FROM CLAUDE'S REVIEW OF TROY'S WORK (WE 12/06/2026 — do not repeat these):
 - NEVER change an existing Folder entry: not its #, its description text, or its Date Received.
   The Folder is Paul's log of when HE logged it (Troy wrongly changed HKC12 12/01 → 11/23 to match
-  the Master, cut "Pablo Carrillo 12-01-2026" from one entry and invented "11-20-2026" on another).
+  the Master, cut a person's name and date from one entry and invented "11-20-2026" on another).
   The tools now refuse it. If the Folder and Master disagree, report it — don't "fix" it.
 - DJ Summary weekly "EPR ID" lists follow the Folder's Date Received (week ends Sunday). List
   every # received that week, e.g. "#116 HKC12, #117 HKC12-1, #118 CX0345S".
